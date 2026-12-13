@@ -105,7 +105,9 @@ for ($i = 0; $i -lt $metricNames.Count; $i++) {
 }
 
 $script:buttons = @()
-$script:worker = New-Object System.ComponentModel.BackgroundWorker
+$script:runspace = $null
+$script:powershell = $null
+$script:asyncHandle = $null
 $script:pauseButton = $null
 
 function Save-GitHubToken {
@@ -203,38 +205,6 @@ function Get-ActionArguments {
     return $prefix + $cli
 }
 
-function Invoke-DockerProcess {
-    param([string]$Arguments, [string]$Token)
-    $start = New-Object System.Diagnostics.ProcessStartInfo
-    $start.FileName = 'docker.exe'
-    $start.Arguments = $Arguments
-    $start.WorkingDirectory = $script:projectRoot
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    if (-not [string]::IsNullOrEmpty($Token)) { $start.EnvironmentVariables['GITHUB_TOKEN'] = $Token }
-    $process = New-Object System.Diagnostics.Process
-    $process.StartInfo = $start
-    if (-not $process.Start()) { throw 'Não foi possível iniciar Docker.' }
-    $stdout = $process.StandardOutput.ReadToEndAsync()
-    $stderr = $process.StandardError.ReadToEndAsync()
-    $process.WaitForExit()
-    return [pscustomobject]@{ ExitCode = $process.ExitCode; Stdout = $stdout.Result; Stderr = $stderr.Result }
-}
-
-function Get-DirectoryBytes {
-    param([string]$Path)
-    [int64]$bytes = 0
-    if (-not (Test-Path -LiteralPath $Path)) { return $bytes }
-    try {
-        foreach ($file in [System.IO.Directory]::EnumerateFiles($Path, '*', [System.IO.SearchOption]::AllDirectories)) {
-            try { $bytes += (New-Object System.IO.FileInfo($file)).Length } catch { }
-        }
-    } catch { }
-    return $bytes
-}
-
 function Format-Bytes {
     param([int64]$Bytes)
     if ($Bytes -ge 1TB) { return ('{0:N2} TB' -f ($Bytes / 1TB)) }
@@ -283,7 +253,7 @@ function Add-GameArchiveButton {
 
 function Start-GameArchiveAction {
     param([string]$Action, [bool]$NeedsToken, [bool]$NeedsGit)
-    if ($script:worker.IsBusy) { return }
+    if ($null -ne $script:asyncHandle) { return }
     $token = $script:tokenBox.Text
     if ($NeedsToken -and [string]::IsNullOrWhiteSpace($token)) {
         [System.Windows.Forms.MessageBox]::Show('Cole ou salve um token GitHub de leitura antes desta operação.', 'Token necessário') | Out-Null
@@ -294,6 +264,11 @@ function Start-GameArchiveAction {
         return
     }
     $arguments = Get-ActionArguments -Action $Action -NeedsGit $NeedsGit -ConfigPath $configPath
+    $exportArguments = $arguments
+    if ($Action -notlike 'search --limit 100000*') {
+        $exportCli = 'cargo run -- --config /archive/.gamearchive-gui.toml search --limit 100000 --export /archive/exports/gui-projects.json'
+        $exportArguments = (Get-ArchiveDockerPrefix -ConfigPath $configPath) + $exportCli
+    }
     $script:logBox.Clear()
     $script:logBox.AppendText("Iniciando: $Action`r`nDestino: $script:outputDirectory`r`n")
     $script:statusLabel.Text = 'Executando no Docker…'
@@ -304,58 +279,100 @@ function Start-GameArchiveAction {
     $script:pauseButton.Text = 'Pausar download'
     $script:isPaused = $false
     $script:lastProgressLine = ''
-    $script:worker.RunWorkerAsync([pscustomobject]@{
+    $jobData = [pscustomobject]@{
         Arguments = $arguments
+        ExportArguments = $exportArguments
         Action = $Action
         Token = $token
         OutputDirectory = $script:outputDirectory
-        NeedsGit = $NeedsGit
-        ConfigPath = $configPath
-    })
+        WorkingDirectory = $script:projectRoot
+    }
+    $workerScript = {
+        param($job)
+        function Invoke-DockerProcess {
+            param([string]$Arguments, [string]$Token)
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = 'docker.exe'
+            $start.Arguments = $Arguments
+            $start.WorkingDirectory = $job.WorkingDirectory
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            if (-not [string]::IsNullOrEmpty($Token)) { $start.EnvironmentVariables['GITHUB_TOKEN'] = $Token }
+            $process = New-Object System.Diagnostics.Process
+            $process.StartInfo = $start
+            if (-not $process.Start()) { throw 'Não foi possível iniciar Docker.' }
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            $process.WaitForExit()
+            return [pscustomobject]@{ ExitCode = $process.ExitCode; Stdout = $stdout.Result; Stderr = $stderr.Result }
+        }
+        function Get-DirectoryBytes {
+            param([string]$Path)
+            [int64]$bytes = 0
+            if (Test-Path -LiteralPath $Path) {
+                try {
+                    foreach ($file in [System.IO.Directory]::EnumerateFiles($Path, '*', [System.IO.SearchOption]::AllDirectories)) {
+                        try { $bytes += (New-Object System.IO.FileInfo($file)).Length } catch { }
+                    }
+                } catch { }
+            }
+            return $bytes
+        }
+        $main = Invoke-DockerProcess -Arguments $job.Arguments -Token $job.Token
+        if ($job.ExportArguments -eq $job.Arguments) {
+            $refresh = $main
+        } else {
+            $refresh = Invoke-DockerProcess -Arguments $job.ExportArguments -Token $job.Token
+        }
+        $exportPath = Join-Path $job.OutputDirectory 'exports\gui-projects.json'
+        $json = ''
+        if (Test-Path -LiteralPath $exportPath) { $json = [System.IO.File]::ReadAllText($exportPath) }
+        $bytes = Get-DirectoryBytes -Path $job.OutputDirectory
+        [pscustomobject]@{
+            ExitCode = $main.ExitCode
+            Stdout = $main.Stdout
+            Stderr = $main.Stderr
+            RefreshExitCode = $refresh.ExitCode
+            RefreshStdout = $refresh.Stdout
+            RefreshStderr = $refresh.Stderr
+            Json = $json
+            Bytes = $bytes
+            Action = $job.Action
+            Token = $job.Token
+        }
+    }
+    try {
+        $script:runspace = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+        $script:runspace.Open()
+        $script:powershell = [System.Management.Automation.PowerShell]::Create()
+        $script:powershell.Runspace = $script:runspace
+        [void]$script:powershell.AddScript($workerScript.ToString()).AddArgument($jobData)
+        $script:asyncHandle = $script:powershell.BeginInvoke()
+    } catch {
+        if ($script:powershell) { $script:powershell.Dispose(); $script:powershell = $null }
+        if ($script:runspace) { $script:runspace.Close(); $script:runspace.Dispose(); $script:runspace = $null }
+        $script:asyncHandle = $null
+        $script:progressBar.Visible = $false
+        $script:pauseButton.Enabled = $false
+        foreach ($item in $script:buttons) { $item.Enabled = $true }
+        $script:statusLabel.Text = 'Falha ao iniciar o processo em segundo plano.'
+        $script:logBox.AppendText("Falha ao iniciar Runspace: $($_.Exception.Message)`r`n")
+    }
 }
 
-$script:worker.add_DoWork({
-    param($sender, $eventArgs)
-    $job = $eventArgs.Argument
-    $main = Invoke-DockerProcess -Arguments $job.Arguments -Token $job.Token
-    $exportPath = Join-Path $job.OutputDirectory 'exports\gui-projects.json'
-    $exportCli = 'cargo run -- --config /archive/.gamearchive-gui.toml search --limit 100000 --export /archive/exports/gui-projects.json'
-    if ($job.Action -like 'search --limit 100000*') {
-        $refresh = $main
-    } else {
-        $prefix = Get-ArchiveDockerPrefix -ConfigPath $job.ConfigPath
-        $refresh = Invoke-DockerProcess -Arguments ($prefix + $exportCli) -Token $job.Token
-    }
-    $json = ''
-    if (Test-Path -LiteralPath $exportPath) { $json = [System.IO.File]::ReadAllText($exportPath) }
-    $bytes = Get-DirectoryBytes -Path $job.OutputDirectory
-    $eventArgs.Result = [pscustomobject]@{
-        ExitCode = $main.ExitCode
-        Stdout = $main.Stdout
-        Stderr = $main.Stderr
-        RefreshExitCode = $refresh.ExitCode
-        RefreshStdout = $refresh.Stdout
-        RefreshStderr = $refresh.Stderr
-        Json = $json
-        Bytes = $bytes
-        Action = $job.Action
-        Token = $job.Token
-    }
-})
-
-$script:worker.add_RunWorkerCompleted({
-    param($sender, $eventArgs)
+function Complete-GameArchiveAction {
+    param($Result, [string]$Failure)
     $script:progressBar.Visible = $false
     $script:pauseButton.Enabled = $false
     $script:pauseButton.Text = 'Pausar download'
     $script:isPaused = $false
-    if ($eventArgs.Error) {
-        $cause = $eventArgs.Error.GetBaseException().Message
-        $script:logBox.AppendText("`r`nFalha ao executar: $cause`r`n")
+    if (-not [string]::IsNullOrWhiteSpace($Failure)) {
+        $script:logBox.AppendText("`r`nFalha ao executar: $Failure`r`n")
         $script:statusLabel.Text = 'Falha'
         $script:activityLabel.Text = 'Falha na operação; veja o log.'
     } else {
-        $result = $eventArgs.Result
         $output = ($result.Stdout + "`r`n" + $result.Stderr).Trim()
         if (-not [string]::IsNullOrEmpty($result.Token)) { $output = $output.Replace($result.Token, '[TOKEN OCULTO]') }
         if ($result.RefreshExitCode -ne 0) { $output += "`r`nFalha ao atualizar a lista: $($result.RefreshStderr)" }
@@ -378,7 +395,7 @@ $script:worker.add_RunWorkerCompleted({
         }
     }
     foreach ($item in $script:buttons) { $item.Enabled = $true }
-})
+}
 
 Add-GameArchiveButton -Text 'Importar catálogos' -X 20 -Action 'discover --no-search' -NeedsToken $true -NeedsGit $false
 Add-GameArchiveButton -Text 'Descobrir + pesquisar' -X 243 -Action 'discover' -NeedsToken $true -NeedsGit $false
@@ -509,7 +526,7 @@ $browseButton.Add_Click({
 })
 
 $script:pauseButton.Add_Click({
-    if (-not $script:worker.IsBusy) { return }
+    if ($null -eq $script:asyncHandle) { return }
     if ($script:isPaused) {
         & docker.exe unpause $script:containerName | Out-Null
         if ($LASTEXITCODE -eq 0) {
@@ -532,28 +549,51 @@ $script:pauseButton.Add_Click({
 $script:activityTimer = New-Object System.Windows.Forms.Timer
 $script:activityTimer.Interval = 2500
 $script:activityTimer.Add_Tick({
-    if (-not $script:worker.IsBusy) { return }
-    try {
-        $lines = @(& docker.exe logs --tail 80 $script:containerName 2>$null)
-        foreach ($line in $lines) {
-            if ($line -notmatch 'GAMEARCHIVE_PROGRESS (\{.*\})') { continue }
-            if ($line -eq $script:lastProgressLine) { continue }
-            $script:lastProgressLine = $line
+    if ($null -ne $script:asyncHandle) {
+        try {
+            $lines = @(& docker.exe logs --tail 80 $script:containerName 2>$null)
+            foreach ($line in $lines) {
+                if ($line -notmatch 'GAMEARCHIVE_PROGRESS (\{.*\})') { continue }
+                if ($line -eq $script:lastProgressLine) { continue }
+                $script:lastProgressLine = $line
+                try {
+                    $progress = $Matches[1] | ConvertFrom-Json
+                    if ($progress.event -eq 'download_started') {
+                        $script:activityLabel.Text = 'Baixando: ' + $progress.title
+                        $script:statusLabel.Text = 'Espelhando ' + $progress.url
+                        $script:logBox.AppendText("Baixando $($progress.title): $($progress.url)`r`n")
+                    } elseif ($progress.event -eq 'download_complete') {
+                        $script:activityLabel.Text = 'Concluído: ' + $progress.url
+                    } elseif ($progress.event -eq 'download_failed') {
+                        $script:activityLabel.Text = 'Falha ao baixar: ' + $progress.url
+                        $script:logBox.AppendText("Falha no clone: $($progress.url)`r`n")
+                    }
+                } catch { }
+            }
+        } catch { }
+
+        if ($script:asyncHandle.IsCompleted) {
+            $result = $null
+            $failure = ''
             try {
-                $progress = $Matches[1] | ConvertFrom-Json
-                if ($progress.event -eq 'download_started') {
-                    $script:activityLabel.Text = 'Baixando: ' + $progress.title
-                    $script:statusLabel.Text = 'Espelhando ' + $progress.url
-                    $script:logBox.AppendText("Baixando $($progress.title): $($progress.url)`r`n")
-                } elseif ($progress.event -eq 'download_complete') {
-                    $script:activityLabel.Text = 'Concluído: ' + $progress.url
-                } elseif ($progress.event -eq 'download_failed') {
-                    $script:activityLabel.Text = 'Falha ao baixar: ' + $progress.url
-                    $script:logBox.AppendText("Falha no clone: $($progress.url)`r`n")
+                $completedOutput = $script:powershell.EndInvoke($script:asyncHandle)
+                if ($completedOutput.Count -gt 0) { $result = $completedOutput[$completedOutput.Count - 1] }
+                if ($script:powershell.Streams.Error.Count -gt 0 -and $null -eq $result) {
+                    $failure = ($script:powershell.Streams.Error | ForEach-Object { $_.ToString() }) -join "`r`n"
                 }
-            } catch { }
+            } catch {
+                $failure = $_.Exception.GetBaseException().Message
+            } finally {
+                if ($script:powershell) { $script:powershell.Dispose(); $script:powershell = $null }
+                if ($script:runspace) { $script:runspace.Close(); $script:runspace.Dispose(); $script:runspace = $null }
+                $script:asyncHandle = $null
+            }
+            if ($null -eq $result -and [string]::IsNullOrWhiteSpace($failure)) {
+                $failure = 'O processo em segundo plano terminou sem retornar resultado.'
+            }
+            Complete-GameArchiveAction -Result $result -Failure $failure
         }
-    } catch { }
+    }
 })
 $script:activityTimer.Start()
 
@@ -580,7 +620,7 @@ $form.Add_Shown({
 
 $form.Add_FormClosing({
     param($sender, $eventArgs)
-    if ($script:worker.IsBusy) {
+    if ($null -ne $script:asyncHandle) {
         [System.Windows.Forms.MessageBox]::Show('Aguarde a operação no Docker terminar antes de fechar. Use pausar/retomar para controlar um espelhamento.', 'GameArchive') | Out-Null
         $eventArgs.Cancel = $true
     } else {

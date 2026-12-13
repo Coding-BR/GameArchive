@@ -14,4 +14,6 @@
 - Fallback da coleta de catálogos de `raw.githubusercontent.com` para a API de conteúdo do GitHub, com uso opcional de `GITHUB_TOKEN`.
 - Links externos de projetos são mantidos como metadados pesquisáveis sem virarem alvos de clone.
 - Catálogos OpenPorts e fichas detalhadas Unbaked reconhecem referências em estruturas `sources[]` e `projects[].url`.
+- Painel WinForms lista projetos/links, estados, uso de disco, destino configurável e controles de pausa/retomada.
+- Operações da interface executam em Runspace PowerShell dedicado; o export JSON usa buffer para reduzir gravações pequenas em volume Docker do Windows.
 
