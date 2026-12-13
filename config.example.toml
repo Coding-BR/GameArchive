@@ -1,0 +1,93 @@
+[general]
+data_root = "./GameArchive"
+user_agent = "GameArchive/0.1 (local archival metadata client)"
+http_timeout_seconds = 30
+http_requests_per_host = 4
+search_pages_per_query_per_cycle = 2
+disk_reserve_bytes = 5368709120
+max_repository_bytes = 1073741824
+max_clone_jobs = 1
+catalog_detail_budget_per_cycle = 100
+
+[discovery]
+minimum_archive_score = 70
+maximum_recursive_depth = 2
+maximum_candidates_per_cycle = 500
+search_terms = [
+  "game source port",
+  "game static recompilation",
+  "game decompilation",
+  "game engine reimplementation",
+  "Android game port emulator",
+  "emulador recompilador de jogos",
+  "recompilación estática de juegos",
+  "reimplementación de motor de juego"
+]
+platform_terms = ["PS1", "PS2", "PS3", "PSP", "PS Vita", "N64", "GameCube", "Wii", "Xbox", "Switch", "PC", "Android"]
+
+[[catalogs]]
+id = "unbaked-games"
+url = "https://unbaked.games/api/games.json"
+kind = "json"
+trusted = true
+
+[[catalogs]]
+id = "unbaked-additions"
+url = "https://unbaked.games/api/additions.json"
+kind = "json"
+trusted = true
+
+[[catalogs]]
+id = "droid-recomp-ports"
+url = "https://raw.githubusercontent.com/MooPuu/droid-recomp/main/droid_recomp_app/assets/catalog.json"
+kind = "json"
+trusted = true
+
+[[catalogs]]
+id = "droid-recomp-emulators"
+url = "https://raw.githubusercontent.com/MooPuu/droid-recomp/main/droid_recomp_app/assets/emulators.json"
+kind = "json"
+trusted = true
+
+[[catalogs]]
+id = "openports-games"
+url = "https://openportsgames.com/api/ports.json"
+kind = "json"
+trusted = true
+
+[[catalogs]]
+id = "awesome-reverse-engineered"
+url = "https://raw.githubusercontent.com/alexgaoth/awesome-reverse-engineered/main/data/entries.json"
+kind = "json"
+trusted = true
+
+[[catalogs]]
+id = "awesome-reverse-engineered-removed"
+url = "https://raw.githubusercontent.com/alexgaoth/awesome-reverse-engineered/main/data/removed.json"
+kind = "json"
+trusted = false
+
+[[catalogs]]
+id = "porthub-catalog"
+url = "https://raw.githubusercontent.com/orev7s/porthub-catalog/main/games.json"
+kind = "json"
+trusted = true
+
+[providers.github]
+enabled = true
+api_base = "https://api.github.com"
+token_env = "GITHUB_TOKEN"
+
+[providers.gitlab]
+enabled = true
+api_base = "https://gitlab.com/api/v4"
+
+[providers.codeberg]
+enabled = true
+api_base = "https://codeberg.org/api/v1"
+
+[scheduler.intervals_minutes]
+discover = 30
+repository_check = 60
+catalog_reconcile = 360
+integrity_verify = 10080

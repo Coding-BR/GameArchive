@@ -1,0 +1,6 @@
+/target/
+/GameArchive/
+*.sqlite-wal
+*.sqlite-shm
+*.log
+.env

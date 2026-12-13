@@ -1,0 +1,17 @@
+# Changelog
+
+## 0.1.0 - início
+
+- Estrutura Rust, SQLite/FTS5, configuração e CLI inicial.
+- Adaptadores JSON com snapshots SHA-256 e proveniência.
+- Fila paginada de detalhes Unbaked e buscas de repositórios em GitHub, GitLab e Codeberg.
+- Classificação determinística com pontuação e evidências.
+- Portão de licença/visibilidade/tamanho/espaço antes de clone.
+- Espelhos Git mirror, validação fsck, refs de retenção e sincronização sem prune.
+- Pesquisa offline, relatório JSON/CSV e modo daemon configurável.
+# Alterações recentes
+
+- Fallback da coleta de catálogos de `raw.githubusercontent.com` para a API de conteúdo do GitHub, com uso opcional de `GITHUB_TOKEN`.
+- Links externos de projetos são mantidos como metadados pesquisáveis sem virarem alvos de clone.
+- Catálogos OpenPorts e fichas detalhadas Unbaked reconhecem referências em estruturas `sources[]` e `projects[].url`.
+
