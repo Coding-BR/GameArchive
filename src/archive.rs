@@ -82,11 +82,53 @@ pub async fn archive_approved(
     db.initialize()?;
     db.reset_interrupted_downloads()?;
     let candidates = db.repositories_to_archive(config.discovery.maximum_candidates_per_cycle)?;
+    archive_candidates(config, db, providers, candidates, jobs, false).await
+}
+
+pub async fn archive_all_public(
+    config: &Config,
+    db: &Database,
+    providers: &Providers,
+    jobs: usize,
+) -> Result<ArchiveSummary> {
+    db.initialize()?;
+    db.reset_interrupted_downloads()?;
+    let mut candidates = db.repositories(None, usize::MAX)?;
+    candidates.retain(|repo| {
+        !matches!(repo.state.as_str(), "quarantined" | "skipped_size")
+            && (repo.state != "archived"
+                || repo
+                    .local_path
+                    .as_deref()
+                    .map(Path::new)
+                    .is_none_or(|path| !path.exists()))
+    });
+    archive_candidates(config, db, providers, candidates, jobs, true).await
+}
+
+async fn archive_candidates(
+    config: &Config,
+    db: &Database,
+    providers: &Providers,
+    candidates: Vec<Repository>,
+    jobs: usize,
+    include_unlicensed: bool,
+) -> Result<ArchiveSummary> {
     let concurrency = jobs.max(1).min(config.general.max_clone_jobs);
     let reservations = Arc::new(AtomicU64::new(0));
     let outcomes = stream::iter(candidates.into_iter().map(|repo| {
         let reservations = reservations.clone();
-        async move { archive_one(config, db, providers, repo, reservations).await }
+        async move {
+            archive_one(
+                config,
+                db,
+                providers,
+                repo,
+                reservations,
+                include_unlicensed,
+            )
+            .await
+        }
     }))
     .buffer_unordered(concurrency)
     .collect::<Vec<_>>()
@@ -108,8 +150,10 @@ async fn archive_one(
     providers: &Providers,
     repo: Repository,
     reservations: Arc<AtomicU64>,
+    include_unlicensed: bool,
 ) -> Result<bool> {
-    if repo.score.saturating_add(20) < config.discovery.minimum_archive_score {
+    if !include_unlicensed && repo.score.saturating_add(20) < config.discovery.minimum_archive_score
+    {
         db.set_repository_state(
             &repo.id,
             "metadata_only",
@@ -135,40 +179,42 @@ async fn archive_one(
         )?;
         return Ok(false);
     }
-    let Some(license) = metadata.license_spdx.as_deref() else {
-        db.set_repository_state(
-            &repo.id,
-            "metadata_only",
-            None,
-            Some("licença SPDX ausente no provedor"),
-        )?;
-        return Ok(false);
-    };
-    if !is_compatible_license(license) {
-        db.set_repository_state(
-            &repo.id,
-            "skipped_license",
-            None,
-            Some("licença não está na lista permitida para espelhamento automático"),
-        )?;
-        return Ok(false);
-    }
-    let mut evidence = repo.evidence.clone();
-    let score = if evidence.iter().any(|e| e.contains("licença")) {
-        repo.score
-    } else {
-        evidence.push("licença SPDX compatível confirmada na API do provedor".to_owned());
-        repo.score.saturating_add(20).min(100)
-    };
-    db.update_repository_classification(&repo.id, score, &evidence)?;
-    if score < config.discovery.minimum_archive_score {
-        db.set_repository_state(
-            &repo.id,
-            "metadata_only",
-            None,
-            Some("score após validação de licença continua abaixo do limite"),
-        )?;
-        return Ok(false);
+    if !include_unlicensed {
+        let Some(license) = metadata.license_spdx.as_deref() else {
+            db.set_repository_state(
+                &repo.id,
+                "metadata_only",
+                None,
+                Some("licença SPDX ausente no provedor"),
+            )?;
+            return Ok(false);
+        };
+        if !is_compatible_license(license) {
+            db.set_repository_state(
+                &repo.id,
+                "skipped_license",
+                None,
+                Some("licença não está na lista permitida para espelhamento automático"),
+            )?;
+            return Ok(false);
+        }
+        let mut evidence = repo.evidence.clone();
+        let score = if evidence.iter().any(|e| e.contains("licença")) {
+            repo.score
+        } else {
+            evidence.push("licença SPDX compatível confirmada na API do provedor".to_owned());
+            repo.score.saturating_add(20).min(100)
+        };
+        db.update_repository_classification(&repo.id, score, &evidence)?;
+        if score < config.discovery.minimum_archive_score {
+            db.set_repository_state(
+                &repo.id,
+                "metadata_only",
+                None,
+                Some("score após validação de licença continua abaixo do limite"),
+            )?;
+            return Ok(false);
+        }
     }
     if metadata.size_kib == 0 {
         db.set_repository_state(

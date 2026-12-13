@@ -400,7 +400,7 @@ function Complete-GameArchiveAction {
 Add-GameArchiveButton -Text 'Importar catálogos' -X 20 -Action 'discover --no-search' -NeedsToken $true -NeedsGit $false
 Add-GameArchiveButton -Text 'Descobrir + pesquisar' -X 243 -Action 'discover' -NeedsToken $true -NeedsGit $false
 Add-GameArchiveButton -Text 'Prévia sem clonar' -X 466 -Action 'plan --dry-run --limit 100' -NeedsToken $false -NeedsGit $false
-Add-GameArchiveButton -Text 'Baixar aprovados' -X 689 -Action 'archive --approved-only --jobs 1' -NeedsToken $true -NeedsGit $true
+Add-GameArchiveButton -Text 'Baixar todos públicos' -X 689 -Action 'archive --all-public --jobs 1' -NeedsToken $true -NeedsGit $true
 Add-GameArchiveButton -Text 'Atualizar links' -X 912 -Action 'search --limit 100000 --export /archive/exports/gui-projects.json' -NeedsToken $false -NeedsGit $false
 
 $script:pauseButton = New-Object System.Windows.Forms.Button

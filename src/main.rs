@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use std::{io::{BufWriter, Write}, path::PathBuf};
+use std::{
+    io::{BufWriter, Write},
+    path::PathBuf,
+};
 use tracing_subscriber::EnvFilter;
 
 use gamearchive::{
@@ -73,6 +76,11 @@ struct ArchiveArgs {
         help = "Exige confirmação pública/licença compatível e score mínimo"
     )]
     approved_only: bool,
+    #[arg(
+        long,
+        help = "Espelha todos os repositórios públicos do catálogo sem exigir licença ou score; aplica os limites de tamanho e espaço, e destina os mirrors somente ao acervo local"
+    )]
+    all_public: bool,
     #[arg(long, default_value_t = 1)]
     jobs: usize,
 }
@@ -204,13 +212,17 @@ async fn main() -> Result<()> {
             }
         }
         Command::Archive(args) => {
-            if !args.approved_only {
+            if !args.approved_only && !args.all_public {
                 bail!(
-                    "o espelhamento exige --approved-only; não existe modo de clonar sem validação"
+                    "escolha --approved-only ou --all-public; ambos validam que o repositório é público e respeitam os limites de tamanho e espaço"
                 );
             }
             let providers = Providers::new(config.clone())?;
-            let result = archive::archive_approved(&config, &db, &providers, args.jobs).await?;
+            let result = if args.all_public {
+                archive::archive_all_public(&config, &db, &providers, args.jobs).await?
+            } else {
+                archive::archive_approved(&config, &db, &providers, args.jobs).await?
+            };
             println!(
                 "Espelhados: {}. Ignorados/revisão: {}. Erros: {}.",
                 result.archived,
@@ -262,7 +274,9 @@ async fn main() -> Result<()> {
                     .with_context(|| format!("criando {}", path.display()))?;
                 let mut writer = BufWriter::new(file);
                 serde_json::to_writer_pretty(&mut writer, &rows)?;
-                writer.flush().with_context(|| format!("gravando {}", path.display()))?;
+                writer
+                    .flush()
+                    .with_context(|| format!("gravando {}", path.display()))?;
                 println!(
                     "{} registros exportados para {}",
                     rows.len(),

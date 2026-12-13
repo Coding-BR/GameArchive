@@ -4,7 +4,7 @@ Acervo local pesquisável de ports, emuladores, recompilações e ferramentas de
 
 ## Princípios de segurança e escopo
 
-- O GameArchive indexa metadados e espelha somente código-fonte público quando a licença do próprio repositório foi confirmada no provedor e a classificação alcança o limite configurado.
+- O GameArchive mantém espelhos somente locais de repositórios públicos. `archive --approved-only` exige licença compatível e score mínimo; `archive --all-public` ignora esses dois critérios quando o usuário solicita uma cópia local completa. Não redistribua espelhos sem os direitos correspondentes.
 - Não baixa ROMs, ISOs, BIOS, chaves, assets comerciais, APKs nem releases binárias. LFS, submódulos e assets de release ficam fora do MVP.
 - Conteúdo catalogado é dado não confiável. O programa não executa código, hooks, scripts, README ou arquivos coletados.
 - Só aceita HTTPS em GitHub, GitLab.com e Codeberg.org para operações de repositório. Não contorna autenticação, limites de API ou restrições de acesso.
@@ -29,7 +29,7 @@ O init cria config.toml no diretório atual, prepara o banco e as pastas de arma
 
 ### Interface local do Windows
 
-Execute `Abrir-GameArchive.cmd` para abrir o painel local. Ele mostra a lista de projetos e links de repositório, estado/licença, total no catálogo, total espelhado, quantos ainda não foram espelhados e o espaço ocupado. `Atualizar links` recarrega o índice; clicar num link abre o repositório no navegador. Durante o clone, o painel identifica o projeto atual e permite pausar ou retomar o container Docker.
+Execute `Abrir-GameArchive.cmd` para abrir o painel local. Ele mostra a lista de projetos e links de repositório, estado/licença, total no catálogo, total espelhado, quantos ainda não foram espelhados e o espaço ocupado. `Atualizar links` recarrega o índice; clicar num link abre o repositório no navegador. `Baixar todos públicos` inicia espelhamento local de todos os repositórios públicos do catálogo, mesmo sem licença informada ou score mínimo. Durante o clone, o painel identifica o projeto atual e permite pausar ou retomar o container Docker.
 
 Use `Selecionar pasta…` para escolher a raiz onde serão mantidos banco, snapshots, manifests e espelhos. A escolha fica salva no perfil do Windows e é reutilizada ao abrir a interface. O token GitHub fica mascarado e pode ser salvo com DPAPI pelo botão `Salvar token`; ele nunca entra no TOML ou no log. O Docker Desktop precisa estar aberto.
 
@@ -38,13 +38,14 @@ Use `Selecionar pasta…` para escolher a raiz onde serão mantidos banco, snaps
     gamearchive discover --all-sources
     gamearchive plan --dry-run
     gamearchive archive --approved-only --jobs 1
+    gamearchive archive --all-public --jobs 1
     gamearchive sync --incremental
     gamearchive verify --all
     gamearchive search --platform android --type emulator
     gamearchive report --format json
     gamearchive daemon
 
-discover importa os catálogos e percorre buscas públicas paginadas nos provedores. plan mostra os metadados e os motivos da classificação sem clonar nada. archive consulta novamente a licença, a visibilidade e o estado do repositório no provedor antes de qualquer clone.
+discover importa os catálogos e percorre buscas públicas paginadas nos provedores. plan mostra os metadados e os motivos da classificação sem clonar nada. Ambos os modos de archive consultam o provedor para confirmar visibilidade pública, tamanho e URL. `--all-public` mantém os limites de tamanho e disco configurados e não concede permissão de redistribuição aos espelhos.
 
 Use gamearchive --help e gamearchive comando --help para ver os argumentos e opções. Para usar outra configuração, passe --config caminho/config.toml antes do comando.
 

@@ -16,4 +16,5 @@
 - Catálogos OpenPorts e fichas detalhadas Unbaked reconhecem referências em estruturas `sources[]` e `projects[].url`.
 - Painel WinForms lista projetos/links, estados, uso de disco, destino configurável e controles de pausa/retomada.
 - Operações da interface executam em Runspace PowerShell dedicado; o export JSON usa buffer para reduzir gravações pequenas em volume Docker do Windows.
+- Opção explícita `archive --all-public` espelha todos os repositórios públicos do catálogo sem exigir licença/score, preservando os limites de tamanho e disco e o uso local.
 
