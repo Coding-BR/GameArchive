@@ -2,32 +2,43 @@
 
 Aplicativo Kotlin independente, sem root ou Docker. O catálogo inicial contém metadados públicos exportados do banco local do GameArchive. O código dos projetos não é executado.
 
-## Uso
+## Usar a biblioteca
 
-1. Abra GameArchive e aguarde a importação inicial.
-2. Use os filtros de console e tipo ou pesquise pelo nome.
-3. Toque em um projeto para conferir a classificação, alterá-la, enfileirar o clone ou abrir a página original.
-4. Para vários projetos, filtre primeiro e toque em **Enfileirar filtro**. Confirme a quantidade e use **Iniciar / pausar**.
-5. Para descobrir novos projetos, use **Buscar GitHub**. A busca aceita consultas personalizadas e permite avançar páginas. **Adicionar URL** valida repositórios públicos de GitHub, GitLab e Codeberg.
-6. Para copiar um clone para fora do armazenamento do aplicativo, toque no projeto e escolha **Exportar clone em ZIP**. O seletor do Android permite escolher o destino.
+- Escolha o console e o tipo, ou pesquise por nome. Em **Filtros**, combine coleção, conteúdo e servidor. A coleção de descobertas mostra as entradas mais recentes primeiro.
+- Em **Menu**, faça buscas públicas no GitHub, GitLab.com ou Codeberg. A busca manual do GitHub tem paginação. Os outros dois serviços mostram a primeira página.
+- Use **Menu → Adicionar URL Git** para cadastrar um endereço HTTPS público. Em outros servidores, cole a URL exata de clone, incluindo o sufixo .git quando necessário. O app consulta as referências remotas via JGit. Servidores Git com subgrupos, caminhos aninhados e portas HTTPS próprias são aceitos quando compatíveis com o cliente. Não há autenticação de clone privado, SSH ou git://. Tokens do GitHub só são usados na API do GitHub.
+- Toque em um item para ver os indícios, verificar o código, corrigir a classificação ou enfileirar o clone. Em **Menu → Enfileirar seleção**, confira a quantidade e use **Iniciar / pausar fila**. A seleção manual pode incluir itens ainda não inspecionados.
 
-## Classificação
+## Monitor em segundo plano
 
-As regras locais usam título, descrição, tópicos e pistas do catálogo sobre o console de origem. Diferenciam Switch e Switch 2, Xbox 360 e outras famílias. O tipo distingue ferramentas de recompilação, emuladores e ports quando há indícios. Casos ambíguos podem ficar em **Revisar**. As classificações são estimativas e podem ser corrigidas manualmente.
+Em **Monitor**, escolha uma plataforma e inicie. O padrão é Xbox 360. O WorkManager agenda uma busca aproximadamente a cada hora, com internet e bateria suficiente. O Android pode adiar a execução. O botão **Pausar monitor** cancela os ciclos futuros e interrompe a triagem entre operações. Uma requisição em curso pode terminar. A pausa da fila de downloads é independente.
 
-A opção de revisão automática em **Configurações** envia os novos projetos encontrados ou adicionados após a ativação. A opção vem desativada e requer uma chave. Se a API falhar, as regras locais continuam valendo.
+A busca automática alterna consultas e páginas em GitHub, GitLab.com e Codeberg. A busca cobre uma amostra dos resultados. O monitor avalia até dez candidatos por ciclo e reutiliza inspeções recentes durante sete dias. Um HTTP 429 na busca pausa o provedor por duas horas. Os demais continuam. O monitor evita URLs repetidas e compara identificadores de árvores Git quando disponíveis nos dois registros. Forks e projetos parecidos podem continuar sob URLs distintas.
 
-**IA · 12** revisa até 12 itens não revisados do filtro atual por chamada. Antes de enviar, o aplicativo mostra uma confirmação. A requisição envia somente nome, descrição e pistas públicas do catálogo ao OpenRouter. A resposta precisa usar as categorias previstas e apresentar evidência textual para aplicar uma classificação. O modelo é `openrouter/free` e a chamada exige suporte a saída estruturada. Se não houver provedor disponível, a classificação local permanece intacta.
+A notificação de um novo candidato usa o canal **Novas recompilações**, sujeito à permissão de notificações, som configurado e modo Não Perturbe. O monitor adiciona metadados ao catálogo. Para poupar armazenamento e dados móveis, o usuário inicia os clones.
 
-Em **Configurações**, informe uma chave OpenRouter. Opcionalmente informe um token GitHub para aumentar os limites de busca de dados públicos. As chaves são cifradas com uma chave do Android Keystore e não são incluídas no código ou no backup do aplicativo. Crie a chave em https://openrouter.ai/keys . A modalidade gratuita tem limites de uso e disponibilidade variável. Consulte https://openrouter.ai/collections/free-models e https://openrouter.ai/docs/guides/features/structured-outputs .
+## Como interpretar o resultado
 
-## Armazenamento e downloads
+- **Indícios de fonte e build** exige ao menos três arquivos de implementação relevantes fora de pastas de terceiros, um arquivo de compilação reconhecido e um arquivo de licença na raiz. No monitor, os arquivos devem ser de linguagens usadas na implementação nativa. No GitHub também se lê uma amostra de fonte e do arquivo de compilação. No GitLab e Codeberg a análise usa a listagem, com tamanhos quando disponíveis.
+- **Em desenvolvimento** sinaliza indicações explícitas na descrição. Esses itens ficam separados para revisão.
+- **Só binários ou APK** indica pacotes encontrados sem arquivos de implementação reconhecidos. Uma listagem truncada fica pendente de revisão.
+- Outros servidores HTTPS recebem análise local após a clonagem. **Verificar código-fonte** reavalia o checkout quando houver um clone. Não se executa código dos repositórios.
 
-Os clones Git ficam no diretório específico do aplicativo em armazenamento externo, organizados em `GameArchive/<CONSOLE>/<TIPO>/<nome-id>/`. Se o armazenamento externo não estiver disponível, usa o diretório interno. O Android pode impedir acesso direto pelo gerenciador de arquivos. Exporte para conservar uma cópia antes de desinstalar o aplicativo.
+Uma inspeção estática não comprova a completude, a licença efetiva, a disponibilidade de dependências ou o sucesso da compilação. A ausência de uma receita reconhecida pode deixar um projeto válido fora da busca automática. Buscas manuais continuam disponíveis para esses casos.
 
-A fila clona um projeto por vez, em serviço de primeiro plano. A notificação permite pausar. O clone contém o checkout e o histórico Git obtido pelo JGit. Submódulos e objetos Git LFS não são baixados automaticamente. Após uma pausa ou interrupção, um clone incompleto é reiniciado. A atualização de um clone existente busca referências remotas e preserva os arquivos do checkout. A reserva de 512 MiB é verificada antes e durante operações quando o progresso está disponível. Repositórios grandes ainda podem exigir bastante espaço.
+## OpenRouter
 
-O ZIP inclui arquivos regulares do clone, inclusive `.git`, e ignora links simbólicos. Se a exportação falhar, o arquivo de destino pode ficar incompleto.
+Em **Menu → Configurar chaves e IA**, salve uma chave criada em [OpenRouter](https://openrouter.ai/keys) e marque a revisão automática se quiser usá-la nas descobertas. A chave fica cifrada por uma chave do Android Keystore. O token opcional do GitHub aumenta a capacidade de busca pública.
+
+A revisão envia nomes, descrições e pistas públicas do catálogo, incluindo nomes de arquivos encontrados pelo monitor. Não envia o clone ou o conteúdo dos arquivos. A API é chamada em lotes de até 12, com o modelo `openrouter/free` e respostas estruturadas. A classificação da IA passa por validação local. O monitor mantém as regras locais se o serviço estiver indisponível. A opção **Revisar até 12 com IA** funciona sob demanda. Consulte os [limites do OpenRouter](https://openrouter.ai/collections/free-models).
+
+## Pasta compartilhada e cópias
+
+Crie **GameArchive** na raiz do armazenamento interno e selecione a pasta em **Pasta → Escolher pasta**. O seletor Android concede acesso somente ao destino escolhido. Use **Copiar locais** para exportar clones anteriores. Novos clones e atualizações geram arquivos em `GameArchive/<console>/<tipo>/<projeto>-<id>-<revisão>.zip`. Cada revisão ocupa espaço extra. Uma cópia existente com o mesmo nome é mantida. O arquivo inclui o checkout e o diretório .git, sem links simbólicos. Submódulos e objetos LFS não são obtidos automaticamente.
+
+Os clones de trabalho permanecem na área do aplicativo. O fetch atualiza referências e preserva os arquivos do checkout. O identificador do ZIP usa a revisão da branch remota rastreada quando disponível. A fila clona um projeto por vez, reserva 512 MiB durante o progresso e reinicia clones incompletos. Antes de desinstalar, confira as cópias na pasta compartilhada. O seletor também permite exportar um ZIP individual.
+
+A interface Kotlin `ArchiveTarget` separa a gravação do mecanismo Git. Uma futura implementação para Cloudflare R2 ou outro serviço poderá receber o fluxo ZIP com credenciais temporárias, validação e política de retenção. Esta versão só implementa o destino escolhido pelo seletor Android e não configura uma conta de nuvem.
 
 ## Compilar
 

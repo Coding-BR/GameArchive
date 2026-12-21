@@ -9,8 +9,8 @@ android {
         applicationId = "org.gamearchive.mobile"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "android.app.InstrumentationTestRunner"
     }
     compileOptions {
@@ -21,6 +21,8 @@ android {
     packaging { resources.excludes += setOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*") }
 }
 dependencies {
+    implementation("androidx.work:work-runtime:2.10.5")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.eclipse.jgit:org.eclipse.jgit:6.10.0.202406032230-r")
     implementation("org.slf4j:slf4j-nop:1.7.30")
     testImplementation("junit:junit:4.13.2")

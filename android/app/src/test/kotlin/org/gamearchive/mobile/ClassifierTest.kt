@@ -32,6 +32,13 @@ class ClassifierTest {
         assertEquals(Platform.GBC, Classifier.classify("Game Boy Color emulator", "").platform)
         assertEquals(Platform.N3DS, Classifier.classify("Nintendo 3DS emulator", "").platform)
     }
+    @Test fun acceptsPublicHttpsGitEndpoints() {
+        for (s in listOf("https://git.example.org/team/project.git","https://example.org:8443/group/team/repo",
+            "https://git.sr.ht/project.git","https://gitlab.com/group/subgroup/repo")) {
+            assertEquals(s,RepoUrl.normalize(s))
+        }
+        assertEquals("https://github.com/a/b.git",RepoUrl.gitEndpoint("https://github.com/a/b"))
+    }
     @Test fun restrictsUrls() {
         assertEquals("https://github.com/example/project", RepoUrl.normalize("https://github.com/example/project.git"))
         for (url in listOf("http://github.com/a/b", "https://github.com.evil/a/b",

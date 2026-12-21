@@ -34,7 +34,7 @@ object Classifier {
         Platform.N3DS to """\b(?:nintendo[\s_-]*)?3ds\b""",
         Platform.GBC to """\b(?:gbc|game[\s_-]*boy[\s_-]*color)\b""",
         Platform.SWITCH2 to """\b(?:nintendo\s+)?switch[\s_-]*2\b""",
-        Platform.X360 to """\b(?:xbox[\s_-]*360|x[\s_-]*360|xenon)\b""",
+        Platform.X360 to """\b(?:xbox[\s_-]*360|x[\s_-]*360|xenon(?:recomp)?|rexglue)\b""",
         Platform.PS5 to """\b(?:ps[\s_-]*5|playstation[\s_-]*5)\b""",
         Platform.PS4 to """\b(?:ps[\s_-]*4|playstation[\s_-]*4)\b""",
         Platform.PS3 to """\b(?:ps[\s_-]*3|playstation[\s_-]*3)\b""",
@@ -72,8 +72,9 @@ object Classifier {
         }
         val pcHint = Regex("""\b(?:pc(?:_classic)?|windows|ms[\s_-]*dos)\b""", RegexOption.IGNORE_CASE).find(hint)
         val origin = detect(hint) ?: pcHint?.let { Platform.PC to it.value } ?: detect(title) ?: detect(text)
-        val t = (text + " " + hint).lowercase(Locale.ROOT)
+        val t = (text + " " + hint).lowercase(Locale.ROOT).replace("_", " ")
         val kind = when {
+            Regex("""\b(?:pc port|game port|native port|port of|recompiled|recompilation of)\b""").containsMatchIn(t) -> Kind.PORT
             Regex("""\b(?:[a-z0-9]*recomp|recompiler|recompilador)\b""").containsMatchIn(t) ||
                 (Regex("""\brecompilation\b""").containsMatchIn(t) &&
                  Regex("""\b(?:tool|framework|sdk)\b""").containsMatchIn(t)) -> Kind.RECOMPILER
@@ -87,23 +88,27 @@ object Classifier {
     }
 }
 object RepoUrl {
-    private val part = Regex("[A-Za-z0-9_.-]+")
-    private val hosts = setOf("github.com", "gitlab.com", "codeberg.org")
+    private val part = Regex("[A-Za-z0-9_.~-]+")
+    val hosts = setOf("github.com", "gitlab.com", "codeberg.org")
     fun normalize(input: String): String? = try {
         val u = URI(input.trim())
         val host = u.host?.lowercase(Locale.ROOT)
-        val parts = u.path.orEmpty().trim('/').split('/')
-        if (u.scheme?.lowercase(Locale.ROOT) != "https" || host !in hosts ||
-            u.userInfo != null || u.port != -1 || u.query != null || u.fragment != null ||
-            parts.size < 2 || parts.any { !part.matches(it) || it == "." || it == ".." }) null
+        val parts = u.rawPath.orEmpty().removePrefix("/").trimEnd('/').split('/')
+        val validHost = host != null && host.length <= 253 && host.contains('.') &&
+            host.split('.').all { it.matches(Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")) } &&
+            hosts.none { host.startsWith("$it.") }
+        if (u.scheme?.lowercase(Locale.ROOT) != "https" || !validHost ||
+            u.userInfo != null || (u.port != -1 && u.port !in 1..65535) || (host in hosts && u.port != -1) || u.query != null || u.fragment != null ||
+            parts.isEmpty() || parts.any { !part.matches(it) || it == "." || it == ".." }) null
         else {
             val clean = parts.toMutableList()
-            clean[clean.lastIndex] = clean.last().removeSuffix(".git")
-            if (clean.last().isBlank() || (host != "gitlab.com" && clean.size != 2)) null
-            else "https://" + host + "/" + clean.joinToString("/")
+            if (host in hosts) clean[clean.lastIndex] = clean.last().removeSuffix(".git")
+            if (clean.last() in setOf("", ".", "..") || (host in hosts && clean.size < 2) || (host in setOf("github.com","codeberg.org") && clean.size != 2)) null
+            else "https://" + host + (if (u.port == -1) "" else ":" + u.port) + "/" + clean.joinToString("/")
         }
     } catch (_: Exception) { null }
+    fun gitEndpoint(url: String) = if (URI(url).host in hosts) "$url.git" else url
     fun id(url: String): String = MessageDigest.getInstance("SHA-256")
-        .digest(url.lowercase(Locale.ROOT).toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+        .digest((if (URI(url).host in hosts) url.lowercase(Locale.ROOT) else url).toByteArray()).take(12).joinToString("") { "%02x".format(it) }
     fun name(url: String): String = url.substringAfterLast('/').take(80)
 }

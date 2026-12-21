@@ -96,7 +96,7 @@ class DownloadService : Service() {
                         if (fetch) {
                             check(r.path.isNotBlank()) { "Clone local ausente" }
                             Git.open(storage.resolve(r.path)).use { git ->
-                                git.fetch().setRemote("origin").setProgressMonitor(monitor).call()
+                                git.fetch().setTimeout(45).setRemote("origin").setProgressMonitor(monitor).call()
                             }
                             check(!cancelled && !lowSpace) { "Atualização pausada" }
                             db.save(r.copy(state = "ready", error = ""))
@@ -104,7 +104,7 @@ class DownloadService : Service() {
                             storage.clearPartial(r.id)
                             val partial = storage.partial(r.id)
                             partial.parentFile?.mkdirs()
-                            Git.cloneRepository().setURI(r.url + ".git").setDirectory(partial)
+                            Git.cloneRepository().setURI(RepoUrl.gitEndpoint(r.url)).setTimeout(45).setDirectory(partial)
                                 .setCloneAllBranches(true).setProgressMonitor(monitor).call().use { }
                             check(!cancelled && !lowSpace) { "Download pausado" }
                             val rel = storage.destination(r)
@@ -113,6 +113,13 @@ class DownloadService : Service() {
                             check(!final.exists()) { "Destino já existe; arquivos preservados" }
                             check(partial.renameTo(final)) { "Falha ao mover clone concluído" }
                             db.save(r.copy(state = "ready", path = rel, error = ""))
+                        }
+                        val ready = requireNotNull(db.get(r.id))
+                        try {
+                            db.recordCheck(r.id, storage.inspectClone(ready))
+                            SharedFolder.current(this)?.let { storage.publish(ready,it) }
+                        } catch (e: Exception) {
+                            db.save(ready.copy(error = "Clone salvo. Verifique a cópia compartilhada · " + e.message.orEmpty().take(100)))
                         }
                     } catch (e: Exception) {
                         val pause = cancelled || lowSpace

@@ -63,11 +63,11 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.rgb(244, 247, 251))
         }
         root.addView(label("GameArchive", 26f).apply { setTypeface(typeface, 1) })
-        root.addView(label("Catálogo e clones Git para Android"))
+        if (intent.getBooleanExtra("discoveries",false)) group=1
         summary = label("Carregando catálogo…").apply { setPadding(0, dp(8), 0, dp(4)) }
         root.addView(summary)
-        root.addView(rowButtons(button("Buscar GitHub") { searchDialog() }, button("Adicionar URL") { addDialog() }))
-        root.addView(rowButtons(button("IA · 12") { ai() }, button("Configurações") { settings() }))
+        watchButton = button("Monitor") { monitorDialog() }
+        root.addView(rowButtons(button("Menu") { selectMenu() },button("Filtros") { filterDialog() },watchButton))
         search = EditText(this).apply { hint = "Pesquisar nome ou descrição"; setSingleLine() }
         root.addView(search)
         val filters = row()
@@ -82,8 +82,9 @@ class MainActivity : Activity() {
         filters.addView(platform, LinearLayout.LayoutParams(0, dp(48), 1.2f))
         filters.addView(kind, LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(filters)
-        root.addView(rowButtons(button("Enfileirar filtro") { queueFilter() },
-            button("Iniciar / pausar") { toggleQueue() }))
+        root.addView(rowButtons(button("Pasta") { folderDialog() }, button("Iniciar / pausar fila") { toggleQueue() }))
+        resultCount = label("",13f).apply { setTypeface(typeface,1) }
+        root.addView(resultCount)
         status = label("Pronto", 12f).apply { setPadding(0, dp(3), 0, dp(5)) }
         root.addView(status)
         list = ListView(this).apply {
@@ -107,7 +108,17 @@ class MainActivity : Activity() {
         else registerReceiver(receiver, IntentFilter(DownloadService.CHANGED))
         background("Importando catálogo local…", {
             db.seed(this)
+            if (!DownloadService.running) db.recover()
             val prefs = getSharedPreferences("app", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("partial_v2",false)) {
+                val prior = db.checks()
+                for (r in db.all()) {
+                    val check = prior[r.id] ?: continue
+                    if (check.grade == Grade.SOURCE && SourceCheck.advertisedPartial(r.description))
+                        db.recordCheck(r.id,check.copy(grade=Grade.PARTIAL))
+                }
+                prefs.edit().putBoolean("partial_v2",true).apply()
+            }
             if (!DownloadService.running && !prefs.getBoolean("rules_v2", false)) {
                 for (r in db.all().filter { !it.reviewed && !it.state.startsWith("queued") }) {
                     val v = Classifier.classify(r.title, r.description, r.hint)
@@ -136,14 +147,18 @@ class MainActivity : Activity() {
         }
     }
     private fun refresh() {
+        checks = db.checks()
+        discoveries = db.recentDiscoveries()
         all = db.all()
+        val enabled = watch.getBoolean("enabled",false)
+        watchButton.text = if (enabled) "Monitor •" else "Monitor"
         val ready = all.count { it.state == "ready" }
         val queued = all.count { it.state.startsWith("queued") }
         val errors = all.count { it.state == "error" }
         val space = storage.root.usableSpace / (1024 * 1024)
         summary.text = "Total ${all.size} · Locais $ready · Fila $queued · Erros $errors · Livre $space MiB"
         if (DownloadService.running) status.text = "Baixando · " + DownloadService.progress
-        else if (!busy) status.text = "Fila parada"
+        else if (!busy) status.text = if (enabled) Discovery.selected(this).label+" · "+watch.getString("status","") else "Monitor pausado"
         render()
     }
     private fun render() {
@@ -151,9 +166,26 @@ class MainActivity : Activity() {
         val q = search.text.toString().trim()
         val p = Platform.entries.getOrNull(platform.selectedItemPosition - 1)
         val k = Kind.entries.getOrNull(kind.selectedItemPosition - 1)
-        visible = all.filter {
+        val indexed = all.associateBy { it.id }
+        val base = if (group == 1) discoveries.mapNotNull { indexed[it] } else all
+        visible = base.filter {
+            val grade = checks[it.id]?.grade ?: Grade.UNCHECKED
+            val inGroup = when(group) {
+                2 -> it.path.isNotBlank()
+                3 -> it.state.startsWith("queued") || it.state in setOf("cloning","fetching")
+                4 -> it.error.isNotBlank() || it.state == "error"
+                5 -> it.platform==Platform.UNKNOWN || it.kind==Kind.REVIEW || grade in setOf(Grade.UNCERTAIN,Grade.PARTIAL)
+                else -> true
+            }
+            inGroup && (selectedGrade == null || selectedGrade == grade) &&
+                (selectedHost == null || Uri.parse(it.url).host == selectedHost) &&
             (p == null || it.platform == p) && (k == null || it.kind == k) &&
                 (q.isBlank() || (it.title + " " + it.description + " " + it.url + " " + it.hint).contains(q, true))
+        }
+        resultCount.text = listOfNotNull(visible.size.toString()+" resultados",groups[group],selectedGrade?.label,selectedHost).joinToString(" · ")
+        if (list.adapter != null) {
+            (list.adapter as BaseAdapter).notifyDataSetChanged()
+            return
         }
         list.adapter = object : BaseAdapter() {
             override fun getCount() = visible.size
@@ -165,6 +197,7 @@ class MainActivity : Activity() {
                 box.addView(label(r.title, 16f).apply { setTypeface(typeface, 1) })
                 box.addView(label(r.platform.label + " · " + r.kind.label + " · " + stateLabel(r.state), 13f)
                     .apply { setTextColor(Color.rgb(42, 83, 128)) })
+                checks[r.id]?.let { box.addView(label(it.grade.label,12f)) }
                 if (r.error.isNotBlank()) box.addView(label(r.error, 12f))
                 return box
             }
@@ -188,19 +221,24 @@ class MainActivity : Activity() {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         actions += (if (r.path.isBlank()) "Adicionar à fila de clone" else "Enfileirar atualização Git") to {
             if (idle()) {
+                if (r.path.isBlank() && checks[r.id]?.grade == Grade.BINARY) {
+                    alert("Sem código-fonte", "Foram encontrados apenas binários. Verifique o conteúdo novamente após uma atualização.")
+                } else {
                 db.save(r.copy(state = if (r.path.isBlank()) "queued_clone" else "queued_fetch", error = ""))
                 refresh(); toast("Adicionado à fila")
+                }
             }
         }
         if (r.state.startsWith("queued")) actions += "Retirar da fila" to {
             if (idle()) { db.save(r.copy(state = if (r.path.isBlank()) "catalog" else "ready", error = "")); refresh() }
         }
+        actions += "Verificar código-fonte" to { inspect(r) }
         actions += "Editar classificação" to { editClassification(r) }
         if (r.path.isNotBlank()) actions += "Exportar clone em ZIP" to { export(r) }
         actions += "Abrir repositório" to { open(r.url) }
         val body = column().apply { setPadding(dp(20), dp(10), dp(20), dp(10)) }
         body.addView(label(r.platform.label + " · " + r.kind.label + "\n" + r.description +
-            "\n\n" + r.evidence + "\n" + r.url + if (r.path.isNotBlank()) "\n" + r.path else ""))
+            "\n\n" + r.evidence.substringBefore("\n") + "\n" + (checks[id]?.detail ?: "Conteúdo ainda não verificado") + "\n" + r.url + if (r.path.isNotBlank()) "\n" + r.path else ""))
         val dialog = AlertDialog.Builder(this).setTitle(r.title)
             .setView(android.widget.ScrollView(this).apply { addView(body) })
             .setNegativeButton("Fechar", null).create()
@@ -241,10 +279,10 @@ class MainActivity : Activity() {
     }
     private fun queueFilter() {
         if (!idle()) return
-        val candidates = visible.filter { it.path.isBlank() && it.state in setOf("catalog", "error") }
+        val candidates = visible.filter { it.path.isBlank() && it.state in setOf("catalog", "error") && checks[it.id]?.grade !in setOf(Grade.BINARY,Grade.PARTIAL) }
         if (candidates.isEmpty()) { toast("Nenhum clone pendente no filtro"); return }
         AlertDialog.Builder(this).setTitle("Enfileirar ${candidates.size} clones?")
-            .setMessage("A fila baixa um repositório por vez e reserva 512 MiB livres.")
+            .setMessage("A seleção pode incluir projetos ainda sem verificação. A fila ignora binários identificados e projetos marcados em desenvolvimento. Reserva de 512 MiB.")
             .setPositiveButton("Enfileirar") { _, _ ->
                 for (r in candidates) db.save(r.copy(state = "queued_clone", error = ""))
                 refresh()
@@ -293,13 +331,33 @@ class MainActivity : Activity() {
                 if (total == 30 && page < 10) "\nUse Buscar GitHub para a próxima página." else "")
         }
     }
+    private fun forgeDialog() {
+        val box = column().apply { setPadding(dp(18),dp(8),dp(18),dp(6)) }
+        val hosts = listOf("gitlab.com","codeberg.org")
+        val host = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,hosts)
+        }
+        val input = EditText(this).apply { hint = "Nome ou termo de busca"; setSingleLine() }
+        box.addView(host)
+        box.addView(input)
+        AlertDialog.Builder(this).setTitle("Busca pública").setView(box)
+            .setPositiveButton("Buscar") { _, _ ->
+                val q = input.text.toString().trim()
+                if (!idle() || q.isBlank()) return@setPositiveButton
+                val server = hosts[host.selectedItemPosition]
+                background("Buscando em $server…", {
+                    val added = Network.forgeSearch(server,q,1).filter { db.insert(it) }
+                    added.size.toString()+" novos projetos"+autoReview(added)
+                }) { result -> refresh(); alert("Busca concluída",result) }
+            }.setNegativeButton("Cancelar",null).show()
+    }
     private fun addDialog() {
         if (!idle()) return
-        val input = EditText(this).apply { hint = "https://github.com/autor/projeto"; setSingleLine() }
+        val input = EditText(this).apply { hint = "https://servidor/grupo/projeto.git"; setSingleLine() }
         AlertDialog.Builder(this).setTitle("Adicionar repositório público").setView(input)
             .setPositiveButton("Adicionar") { _, _ ->
                 val url = RepoUrl.normalize(input.text.toString())
-                if (url == null) { alert("URL inválida", "Use HTTPS do GitHub, GitLab ou Codeberg."); return@setPositiveButton }
+                if (url == null) { alert("URL inválida", "Use a URL de clone Git HTTPS pública, sem usuário ou senha."); return@setPositiveButton }
                 background("Validando repositório…", {
                     val r = Network.publicRepo(url, secrets.get("github"))
                     val added = db.insert(r)
@@ -333,11 +391,11 @@ class MainActivity : Activity() {
         if (!idle()) return
         val key = secrets.get("openrouter")
         if (key.isNullOrBlank()) { settings(); return }
-        val batch = visible.filter { !it.reviewed && !it.state.startsWith("queued") }
+        val batch = visible.filter { !it.reviewed && !it.state.startsWith("queued") && checks[it.id]?.grade != Grade.BINARY }
             .sortedBy { if (it.platform == Platform.UNKNOWN) 0 else 1 }.take(12)
         if (batch.isEmpty()) { toast("Nenhum item pendente no filtro"); return }
         AlertDialog.Builder(this).setTitle("Revisar ${batch.size} com OpenRouter?")
-            .setMessage("Serão enviados nomes, descrições e pistas do catálogo público. Usa apenas o roteador gratuito.")
+            .setMessage("Serão enviados nomes, descrições e indícios públicos, incluindo nomes de arquivos do monitor. Usa apenas o roteador gratuito.")
             .setPositiveButton("Revisar") { _, _ ->
                 background("Classificando com IA…", {
                     val results = Network.classifyAI(batch, key)
@@ -346,6 +404,122 @@ class MainActivity : Activity() {
                 }) { n -> refresh(); alert("Revisão concluída", "$n de ${batch.size} classificações válidas aplicadas.") }
             }.setNegativeButton("Cancelar", null).show()
     }
+private val watch by lazy { Discovery.prefs(this) }
+    private lateinit var watchButton: Button
+    private lateinit var resultCount: TextView
+    private val groups = listOf("Todos", "Descobertos pelo monitor", "Baixados", "Na fila", "Com erros", "Para revisar")
+    private var group = 0
+    private var selectedGrade: Grade? = null
+    private var selectedHost: String? = null
+    private var checks = emptyMap<String,Check>()
+    private var discoveries = emptyList<String>()
+    private fun selectMenu() {
+        val box = column().apply { setPadding(dp(16), dp(6), dp(16), dp(6)) }
+        val dialog = AlertDialog.Builder(this).setTitle("Biblioteca")
+            .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Fechar",null).create()
+        fun item(name:String, perform:()->Unit) {
+            box.addView(button(name) { dialog.dismiss(); perform() })
+        }
+        item("Buscar no GitHub") { searchDialog() }
+        item("Buscar no GitLab ou Codeberg") { forgeDialog() }
+        item("Adicionar URL Git") { addDialog() }
+        item("Revisar até 12 com IA") { ai() }
+        item("Configurar chaves e IA") { settings() }
+        item("Pasta compartilhada") { folderDialog() }
+        item("Enfileirar seleção") { queueFilter() }
+        item("Iniciar ou pausar downloads") { toggleQueue() }
+        dialog.show()
+    }
+    private fun filterDialog() {
+        val box = column().apply { setPadding(dp(18),dp(6),dp(18),dp(6)) }
+        fun options(title: String, items: List<String>, index: Int): Spinner {
+            box.addView(label(title))
+            val spinner = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items)
+                setSelection(index.coerceAtLeast(0))
+            }
+            box.addView(spinner)
+            return spinner
+        }
+        val section = options("Coleção",groups,group)
+        val grade = options("Conteúdo",listOf("Todos os conteúdos")+Grade.entries.map { it.label },(selectedGrade?.ordinal ?: -1)+1)
+        val hosts = all.map { Uri.parse(it.url).host.orEmpty() }.distinct().sorted()
+        val host = options("Servidor",listOf("Todos os servidores")+hosts,hosts.indexOf(selectedHost)+1)
+        AlertDialog.Builder(this).setTitle("Filtrar biblioteca").setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Aplicar") { _,_ ->
+                group = section.selectedItemPosition
+                selectedGrade = Grade.entries.getOrNull(grade.selectedItemPosition-1)
+                selectedHost = hosts.getOrNull(host.selectedItemPosition-1)
+                render()
+            }.setNeutralButton("Limpar tudo") { _,_ ->
+                group=0; selectedGrade=null; selectedHost=null
+                search.setText(""); platform.setSelection(0); kind.setSelection(0); render()
+            }.setNegativeButton("Cancelar",null).show()
+    }
+    private fun monitorDialog() {
+        val box = column().apply { setPadding(dp(18),dp(6),dp(18),dp(6)) }
+        val enabled = watch.getBoolean("enabled",false)
+        val choices = Discovery.platforms
+        val selector = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,choices.map { it.label })
+            setSelection(choices.indexOf(Discovery.selected(this@MainActivity)))
+        }
+        box.addView(label("Console de origem"))
+        box.addView(selector)
+        box.addView(label("Busca aproximadamente a cada hora no GitHub, GitLab e Codeberg com rede e bateria disponível. Adiciona ao catálogo e avisa com som se permitido pelo Android. Downloads ficam sob seu controle."))
+        box.addView(label("\n"+watch.getString("status","Ainda não iniciado"),13f))
+        val dialog = AlertDialog.Builder(this).setTitle("Monitor de recompilações")
+            .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Fechar",null).create()
+        if (enabled) box.addView(button("Pausar monitor") {
+            Discovery.pause(this); dialog.dismiss(); refresh()
+        })
+        box.addView(button(if (enabled) "Aplicar e verificar agora" else "Iniciar monitor") {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+            Discovery.start(this,choices[selector.selectedItemPosition])
+            dialog.dismiss(); refresh()
+        })
+        box.addView(button("Ver descobertas") {
+            dialog.dismiss(); group=1; selectedGrade=null; selectedHost=null
+            search.setText(""); platform.setSelection(0); kind.setSelection(0); refresh()
+        })
+        dialog.show()
+    }
+    private fun folderDialog() {
+        val current = SharedFolder.current(this)
+        val message = (current?.description() ?: "Selecione GameArchive no armazenamento interno.") +
+            "\n\nOs clones de trabalho ficam protegidos no app. A pasta recebe ZIPs por console e tipo, com histórico Git. Cada revisão ocupa espaço adicional."
+        val builder = AlertDialog.Builder(this).setTitle("Pasta compartilhada").setMessage(message)
+            .setPositiveButton("Escolher pasta") { _,_ ->
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, SharedFolder.initial)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION),23)
+            }.setNegativeButton("Fechar",null)
+        if (current != null) builder.setNeutralButton("Copiar locais") { _,_ -> copyLocal(current) }
+        builder.show()
+    }
+    private fun copyLocal(target: ArchiveTarget) {
+        if (!idle()) return
+        background("Copiando para a pasta compartilhada…", {
+            val ready = db.all().filter { it.path.isNotEmpty() && it.state=="ready" }
+            for (r in ready) {
+                db.recordCheck(r.id,storage.inspectClone(r))
+                storage.publish(r,target)
+            }
+            ready.size
+        }) { n -> refresh(); alert("Pasta compartilhada", if (n == 1) "1 projeto local processado." else "$n projetos locais processados.") }
+    }
+    private fun inspect(r: Repo) {
+        if (!idle()) return
+        background("Verificando a estrutura…", {
+            val check = if (r.path.isNotBlank()) storage.inspectClone(r)
+                else Network.inspect(r,secrets.get("github"),r.kind==Kind.RECOMPILER)
+            db.recordCheck(r.id,check)
+            check
+        }) { result -> refresh(); alert(result.grade.label,result.detail) }
+    }
+
     private fun settings() {
         val box = column().apply { setPadding(dp(20), dp(8), dp(20), 0) }
         fun secret(h: String) = EditText(this).apply {
@@ -361,7 +535,7 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean("auto_ai", false)
         }
         box.addView(router); box.addView(github); box.addView(auto)
-        box.addView(label("Ao ativar, nomes, descrições e pistas públicas dos novos projetos serão enviados ao OpenRouter.", 12f))
+        box.addView(label("Ao ativar, o OpenRouter recebe metadados e indícios públicos dos projetos, inclusive nomes de arquivos encontrados pelo monitor.", 12f))
         AlertDialog.Builder(this).setTitle("Chaves protegidas no aparelho").setView(box)
             .setPositiveButton("Salvar") { _, _ ->
                 runCatching {
@@ -388,6 +562,18 @@ class MainActivity : Activity() {
     @Deprecated("Activity result API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 23) {
+            if (resultCode != RESULT_OK) return
+            val target = data?.data ?: return
+            runCatching {
+                contentResolver.takePersistableUriPermission(target,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                SharedFolder.save(this,target)
+            }.onSuccess {
+                if (all.any { it.path.isNotBlank() }) folderDialog()
+                else toast("Pasta configurada")
+            }.onFailure { alert("Pasta indisponível",it.message.orEmpty()) }
+            return
+        }
         if (requestCode != 22) return
         val id = exportId; exportId = null
         val uri = data?.data ?: return

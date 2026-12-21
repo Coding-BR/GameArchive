@@ -13,7 +13,7 @@ Acervo local pesquisável de ports, emuladores, recompilações e ferramentas de
 
 ## Android
 
-O módulo [GameArchive para Android](android/README.md) oferece catálogo, filtros por console, clone Git e revisão opcional pelo OpenRouter gratuito. Consulte o guia do módulo para compilar e configurar as chaves.
+O módulo [GameArchive para Android](android/README.md) inclui descoberta periódica de recompilações, triagem de código, filtros e exportação de clones para uma pasta compartilhada. Aceita URLs Git HTTPS públicas compatíveis com JGit e oferece revisão opcional pelo OpenRouter gratuito. As restrições de provedores do cliente Rust se aplicam à versão de desktop. Consulte o guia do módulo para compilar e configurar as chaves.
 
 ## Requisitos
 

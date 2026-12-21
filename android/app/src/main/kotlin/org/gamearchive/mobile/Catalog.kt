@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
 class Catalog private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "catalog.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "catalog.db", null, 3) {
     companion object {
         @Volatile private var instance: Catalog? = null
         fun get(context: Context): Catalog = instance ?: synchronized(this) {
@@ -22,8 +22,33 @@ class Catalog private constructor(context: Context) :
             kind TEXT NOT NULL, evidence TEXT NOT NULL, source TEXT NOT NULL,
             state TEXT NOT NULL, path TEXT NOT NULL, error TEXT NOT NULL,
             reviewed INTEGER NOT NULL DEFAULT 0)""")
+        createChecks(db)
     }
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createChecks(db)
+        else if (oldVersion < 3) db.execSQL("ALTER TABLE checks ADD COLUMN tree TEXT NOT NULL DEFAULT ''")
+    }
+    private fun createChecks(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE checks(id TEXT PRIMARY KEY, grade TEXT NOT NULL,
+            detail TEXT NOT NULL, checked INTEGER NOT NULL, tree TEXT NOT NULL DEFAULT '')""")
+    }
+    fun recordCheck(id: String, check: Check) {
+        writableDatabase.execSQL("INSERT OR REPLACE INTO checks VALUES(?,?,?,?,?)",
+            arrayOf(id, check.grade.name, check.detail, System.currentTimeMillis(), check.tree))
+    }
+    fun checks() = readableDatabase.rawQuery("SELECT * FROM checks", null).use { c ->
+        buildMap {
+            while (c.moveToNext()) put(c.getString(0), Check(Grade.valueOf(c.getString(1)), c.getString(2), c.getLong(3), c.getString(4)))
+        }
+    }
+    fun knownTrees() = readableDatabase.rawQuery(
+        "SELECT DISTINCT tree FROM checks INNER JOIN repos USING(id) WHERE tree<>''",null
+    ).use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
+    fun recentDiscoveries() = readableDatabase.rawQuery(
+        "SELECT id FROM repos WHERE source IN ('Monitor','Em desenvolvimento') ORDER BY rowid DESC", null
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
+
 
     private fun values(r: Repo) = ContentValues().apply {
         put("id", r.id); put("url", r.url); put("title", r.title)
