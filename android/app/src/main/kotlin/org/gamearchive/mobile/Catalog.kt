@@ -1,0 +1,80 @@
+package org.gamearchive.mobile
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+
+class Catalog private constructor(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, "catalog.db", null, 1) {
+    companion object {
+        @Volatile private var instance: Catalog? = null
+        fun get(context: Context): Catalog = instance ?: synchronized(this) {
+            instance ?: Catalog(context).also { instance = it }
+        }
+    }
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE repos (
+            id TEXT PRIMARY KEY, url TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+            description TEXT NOT NULL, hint TEXT NOT NULL, platform TEXT NOT NULL,
+            kind TEXT NOT NULL, evidence TEXT NOT NULL, source TEXT NOT NULL,
+            state TEXT NOT NULL, path TEXT NOT NULL, error TEXT NOT NULL,
+            reviewed INTEGER NOT NULL DEFAULT 0)""")
+    }
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    private fun values(r: Repo) = ContentValues().apply {
+        put("id", r.id); put("url", r.url); put("title", r.title)
+        put("description", r.description); put("hint", r.hint)
+        put("platform", r.platform.name); put("kind", r.kind.name)
+        put("evidence", r.evidence); put("source", r.source)
+        put("state", r.state); put("path", r.path); put("error", r.error)
+        put("reviewed", if (r.reviewed) 1 else 0)
+    }
+    private fun row(c: Cursor): Repo {
+        fun s(key: String) = c.getString(c.getColumnIndexOrThrow(key)).orEmpty()
+        return Repo(s("id"), s("url"), s("title"), s("description"), s("hint"),
+            runCatching { Platform.valueOf(s("platform")) }.getOrDefault(Platform.UNKNOWN),
+            runCatching { Kind.valueOf(s("kind")) }.getOrDefault(Kind.REVIEW),
+            s("evidence"), s("source"), s("state"), s("path"), s("error"), s("reviewed") == "1")
+    }
+    fun insert(r: Repo): Boolean = writableDatabase.insertWithOnConflict(
+        "repos", null, values(r), SQLiteDatabase.CONFLICT_IGNORE) != -1L
+    fun all(): List<Repo> = readableDatabase.rawQuery(
+        "SELECT * FROM repos ORDER BY platform, title COLLATE NOCASE", null
+    ).use { c -> buildList { while (c.moveToNext()) add(row(c)) } }
+    fun get(id: String): Repo? = readableDatabase.rawQuery(
+        "SELECT * FROM repos WHERE id=?", arrayOf(id)
+    ).use { if (it.moveToFirst()) row(it) else null }
+    fun save(r: Repo) {
+        writableDatabase.update("repos", values(r), "id=?", arrayOf(r.id))
+    }
+    fun recover() {
+        writableDatabase.execSQL("UPDATE repos SET state='queued_clone' WHERE state='cloning'")
+        writableDatabase.execSQL("UPDATE repos SET state='queued_fetch' WHERE state='fetching'")
+    }
+    fun seed(context: Context) {
+        val prefs = context.getSharedPreferences("app", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("seeded_v1", false)) return
+        val json = context.assets.open("catalog.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val arr = JSONArray(json)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val url = RepoUrl.normalize(o.optString("url")) ?: continue
+                val title = o.optString("title").take(180)
+                val description = o.optString("description").take(700)
+                val hint = o.optString("hint").take(250)
+                val v = Classifier.classify(title, description, hint)
+                insert(Repo(RepoUrl.id(url), url, title, description, hint, v.platform, v.kind,
+                    v.evidence, "GameArchive"))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        prefs.edit().putBoolean("seeded_v1", true).apply()
+    }
+}

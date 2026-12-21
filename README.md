@@ -11,6 +11,10 @@ Acervo local pesquisável de ports, emuladores, recompilações e ferramentas de
 - Licença desconhecida mantém somente metadados e nunca entra na fila automática de espelhamento.
 - Para catálogos em `raw.githubusercontent.com`, a ingestão tenta a API de conteúdo do GitHub se a conexão direta com o host raw falhar. Configure `GITHUB_TOKEN` para evitar o limite anônimo baixo da API.
 
+## Android
+
+O módulo [GameArchive para Android](android/README.md) oferece catálogo, filtros por console, clone Git e revisão opcional pelo OpenRouter gratuito. Consulte o guia do módulo para compilar e configurar as chaves.
+
 ## Requisitos
 
 - Rust stable (edition 2024), Cargo e Git no PATH.
