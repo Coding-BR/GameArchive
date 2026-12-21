@@ -180,7 +180,7 @@ class MainActivity : Activity() {
             }
             inGroup && (routeFilter == null || routeFilter?.name == it.route) && (selectedGrade == null || selectedGrade == grade) &&
                 (selectedHost == null || Uri.parse(it.url).host == selectedHost) &&
-            (p == null || it.platform == p) && (k == null || it.kind == k) &&
+            (p == null || p.includes(it.platform)) && (k == null || it.kind == k) &&
                 (q.isBlank() || (it.title + " " + it.description + " " + it.url + " " + it.hint + " " + Route.labelOf(it.route).orEmpty()).contains(q, true))
         }
         resultCount.text = listOfNotNull(visible.size.toString()+" resultados",groups[group],routeFilter?.label,selectedGrade?.label,selectedHost).joinToString(" · ")
@@ -336,7 +336,7 @@ class MainActivity : Activity() {
     }
     private fun forgeDialog() {
         val box = column().apply { setPadding(dp(18),dp(8),dp(18),dp(6)) }
-        val hosts = listOf("gitlab.com","codeberg.org")
+        val hosts = listOf("gitlab.com","codeberg.org", RepoUrl.EDEN)
         val host = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,hosts)
         }
@@ -425,7 +425,7 @@ class MainActivity : Activity() {
             box.addView(button(name) { dialog.dismiss(); perform() })
         }
         item("Buscar no GitHub") { searchDialog() }
-        item("Buscar no GitLab ou Codeberg") { forgeDialog() }
+        item("Buscar no GitLab, Codeberg ou Eden") { forgeDialog() }
         item("Adicionar URL Git") { addDialog() }
         item("Revisar até 12 com IA") { ai() }
         item("Configurar chaves e IA") { settings() }
@@ -472,7 +472,7 @@ class MainActivity : Activity() {
         }
         box.addView(label("Plataforma principal"))
         box.addView(selector)
-        box.addView(label("Monitorar também no GitHub"))
+        box.addView(label("Perfis adicionais · GitHub e Eden"))
         val tracks = Route.monitors.associateWith { route ->
             CheckBox(this).apply {
                 text = route.label

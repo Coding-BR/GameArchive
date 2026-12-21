@@ -33,7 +33,9 @@ object SourceCheck {
             ext(it) in source && (it.size < 0 || it.size >= 160) &&
                 !name.endsWith("_test") && !name.endsWith("_tests") && !name.startsWith("test_")
         }
+        val android = owned.any { it.path.endsWith("/AndroidManifest.xml",ignoreCase=true) }
         val builds = owned.sortedWith(compareBy<Entry>(
+            { if (android && it.path.startsWith("android",true) && it.path.endsWith("/CMakeLists.txt",true)) 0 else 1 },
             { if (recomp && it.path.lowercase().endsWith("cmakelists.txt")) 0 else 1 },
             { if (recomp && it.path.substringAfterLast('/').lowercase() in setOf("pyproject.toml","package.json","build.gradle","build.gradle.kts")) 1 else 0 },
             { it.path.length })).filter {

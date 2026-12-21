@@ -6,6 +6,7 @@ import java.util.Locale
 
 enum class Platform(val label: String) {
     X360("Xbox 360"), SWITCH2("Nintendo Switch 2"), SWITCH("Nintendo Switch"),
+    SWITCH_BOTH("Switch 1 e 2"),
     XBOX("Xbox original"), PS5("PlayStation 5"), PS4("PlayStation 4"),
     PS3("PlayStation 3"), PS2("PlayStation 2"), PS1("PlayStation 1"),
     PSP("PSP"), VITA("PS Vita"), WIIU("Wii U"), WII("Wii"),
@@ -13,7 +14,10 @@ enum class Platform(val label: String) {
     SNES("Super Nintendo"), DREAMCAST("Dreamcast"), PC("PC"), MAC("macOS"),
     XONE("Xbox One"), XSERIES("Xbox Series"), NES("Nintendo Entertainment System"),
     GB("Game Boy"), GBC("Game Boy Color"), DS("Nintendo DS"), N3DS("Nintendo 3DS"),
-    GENESIS("Mega Drive / Genesis"), SATURN("Sega Saturn"), UNKNOWN("Revisar")
+    GENESIS("Mega Drive / Genesis"), SATURN("Sega Saturn"), UNKNOWN("Revisar");
+
+    fun includes(actual: Platform): Boolean = this == actual ||
+        (actual == SWITCH_BOTH && (this == SWITCH || this == SWITCH2))
 }
 enum class Kind(val label: String) {
     RECOMPILER("Recompilador"), EMULATOR("Emulador"), PORT("Port"),
@@ -29,7 +33,9 @@ data class Repo(
     val route: String = ""
 )
 object Classifier {
+    val dualSwitch = Regex("""\bswitch\s*(?:1\s*)?(?:and|e|&|/|\+)\s*(?:switch\s*)?2\b""",RegexOption.IGNORE_CASE)
     private val patterns = listOf(
+        Platform.SWITCH_BOTH to dualSwitch.pattern,
         Platform.XSERIES to """\b(?:xbox[\s_-]*series(?:[\s_-]*[xs])?)\b""",
         Platform.XONE to """\b(?:xbox[\s_-]*one)\b""",
         Platform.N3DS to """\b(?:nintendo[\s_-]*)?3ds\b""",
@@ -90,7 +96,9 @@ object Classifier {
 }
 object RepoUrl {
     private val part = Regex("[A-Za-z0-9_.~-]+")
-    val hosts = setOf("github.com", "gitlab.com", "codeberg.org")
+    const val EDEN = "git.eden-emu.dev"
+    val forgejo = setOf(EDEN,"codeberg.org")
+    val hosts = setOf("github.com", "gitlab.com") + forgejo
     fun normalize(input: String): String? = try {
         val u = URI(input.trim())
         val host = u.host?.lowercase(Locale.ROOT)
@@ -104,7 +112,7 @@ object RepoUrl {
         else {
             val clean = parts.toMutableList()
             if (host in hosts) clean[clean.lastIndex] = clean.last().removeSuffix(".git")
-            if (clean.last() in setOf("", ".", "..") || (host in hosts && clean.size < 2) || (host in setOf("github.com","codeberg.org") && clean.size != 2)) null
+            if (clean.last() in setOf("", ".", "..") || (host in hosts && clean.size < 2) || ((host == "github.com" || host in forgejo) && clean.size != 2)) null
             else "https://" + host + (if (u.port == -1) "" else ":" + u.port) + "/" + clean.joinToString("/")
         }
     } catch (_: Exception) { null }

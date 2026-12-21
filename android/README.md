@@ -5,7 +5,7 @@ Aplicativo Kotlin independente, sem root ou Docker. O catálogo inicial contém 
 ## Usar a biblioteca
 
 - Escolha o console e o tipo, ou pesquise por nome. Em **Filtros**, combine coleção, conteúdo e servidor. A coleção de descobertas mostra as entradas mais recentes primeiro.
-- Em **Menu**, faça buscas públicas no GitHub, GitLab.com ou Codeberg. A busca manual do GitHub tem paginação. Os outros dois serviços mostram a primeira página.
+- Em **Menu**, faça buscas públicas no GitHub, GitLab.com, Codeberg ou Eden. A busca manual do GitHub tem paginação. Os demais serviços mostram a primeira página.
 - Use **Menu → Adicionar URL Git** para cadastrar um endereço HTTPS público. Em outros servidores, cole a URL exata de clone, incluindo o sufixo .git quando necessário. O app consulta as referências remotas via JGit. Servidores Git com subgrupos, caminhos aninhados e portas HTTPS próprias são aceitos quando compatíveis com o cliente. Não há autenticação de clone privado, SSH ou git://. Tokens do GitHub só são usados na API do GitHub.
 - Toque em um item para ver os indícios, verificar o código, corrigir a classificação ou enfileirar o clone. Em **Menu → Enfileirar seleção**, confira a quantidade e use **Iniciar / pausar fila**. A seleção manual pode incluir itens ainda não inspecionados.
 
@@ -19,7 +19,7 @@ A notificação de um novo candidato usa o canal **Novas recompilações**, suje
 
 ## Perfis técnicos e descoberta
 
-Em **Monitor** escolha a plataforma principal e marque os perfis adicionais de GTA VI para macOS, macOS para Android e Switch para Android. As buscas complementares usam o GitHub. Em **Filtros → Perfil técnico** selecione uma dessas rotas ou os candidatos Apple Silicon que ainda não identificam o jogo. A seleção de console continua valendo em conjunto. Limpe os filtros para voltar a todos.
+Em **Monitor** escolha a plataforma principal e marque os perfis adicionais de GTA VI para macOS, macOS para Android e Switch para Android. As buscas complementares usam o GitHub. Com Switch ou Switch 2 como plataforma principal ou o perfil Switch para Android ativo, o monitor também consulta o Eden. Ele alterna páginas de projetos públicos recentes sem exigir palavras no nome, pesquisa termos gerais e separa até dois candidatos por rodada para inspeção. Projetos com suporte declarado às duas gerações aparecem nos dois filtros com um único registro. Em **Filtros → Perfil técnico** selecione uma dessas rotas ou os candidatos Apple Silicon que ainda não identificam o jogo. A seleção de console continua valendo em conjunto. Limpe os filtros para voltar a todos.
 
 O aplicativo começa por referências públicas e alterna consultas no conteúdo dos READMEs. Examina links entre projetos, nomes de componentes e receitas de compilação. Também revisita por rodada um item sem plataforma identificada do catálogo. Pode reconhecer combinações de carregadores, APIs gráficas e componentes de tradução mesmo sem palavras relevantes na descrição. Avalia até dois links relacionados por rodada, com fila local limitada a 150 referências. Analisa no máximo oito candidatos por ciclo sem token ou dez com token. A pesquisa é amostral e o resultado depende da disponibilidade dos provedores.
 
@@ -29,7 +29,7 @@ O arquivo de metadados `app/src/main/assets/references.tsv` registra inspeções
 
 ## Como interpretar o resultado
 
-- **Indícios de fonte e build** exige ao menos três arquivos de implementação relevantes fora de pastas de terceiros e um arquivo de compilação reconhecido. A presença de licença é uma informação independente e não determina se o projeto funciona. No monitor, os arquivos devem ser de linguagens usadas na implementação nativa. No GitHub também se lê uma amostra de fonte e do arquivo de compilação. No GitLab e Codeberg a análise usa a listagem, com tamanhos quando disponíveis.
+- **Indícios de fonte e build** exige ao menos três arquivos de implementação relevantes fora de pastas de terceiros e um arquivo de compilação reconhecido. A presença de licença é uma informação independente e não determina se o projeto funciona. No monitor, os arquivos devem ser de linguagens usadas na implementação nativa. No GitHub, Eden e Codeberg o app também lê amostras de código e de arquivos de compilação. Em servidores Forgejo, a leitura usa uma revisão fixa e confere a contagem de caminhos distintos em até 16 páginas. Listagens incompletas vão para revisão. No GitLab a análise usa a listagem, com tamanhos quando disponíveis.
 - **Em desenvolvimento** sinaliza indicações explícitas na descrição. Esses itens ficam separados para revisão.
 - **Só binários ou APK** indica pacotes encontrados sem arquivos de implementação reconhecidos. Uma listagem truncada fica pendente de revisão.
 - Outros servidores HTTPS recebem análise local após a clonagem. **Verificar código-fonte** reavalia o checkout quando houver um clone. Não se executa código dos repositórios.

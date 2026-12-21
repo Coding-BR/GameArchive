@@ -25,6 +25,18 @@ object Signals {
             .distinctBy { it.lowercase() }.take(16).toList()
 
     private val gta = Regex("""\b(?:gta|grand theft auto)[\s_-]*(?:vi|6)\b""")
+    fun switchPriority(r: Repo): Int {
+        val summary = (r.title+" "+r.description+" "+r.hint).lowercase()
+        val android = "android" in summary
+        val switch = "switch" in summary || "nx2" in summary
+        return when {
+            android && switch && ("compatibility" in summary || "native" in summary) -> 4
+            android && switch -> 3
+            android || switch -> 2
+            "native" in summary -> 1
+            else -> 0
+        }
+    }
     fun infer(r: Repo, readme: String, files: List<Entry>, primary: Platform): Repo? {
         val meta = (r.title+" "+r.description+" "+r.hint).lowercase()
         val doc = readme.take(16000).lowercase()
@@ -57,6 +69,10 @@ object Signals {
             mach && ((target && apple && arm && ("mach-o" in text || "darwin" in text)) ||
                 (androidProject && appleGraphics && path("""/(macho|mach_o|dyld)[^/]*(loader|parser|mapper)"""))) ->
                 tagged(Route.MAC_ANDROID,Platform.MAC,Kind.RUNTIME,"Projeto Android com componentes Mach-O e APIs Apple")
+            target && switch && Classifier.dualSwitch.containsMatchIn(intro) &&
+                (arm || "vulkan" in text) && ("compatibility layer" in intro || "nativ" in intro) ->
+                tagged(Route.SWITCH_ANDROID, Platform.SWITCH_BOTH, Kind.RUNTIME,
+                    "Suporte declarado a Switch 1 e 2 no Android, com componentes de execução nativa")
             target && switch && ("nintendo switch" in text || "switch 1" in text || "switch 2" in text) &&
                 (arm || "vulkan" in text) && Regex("""rewrit|rewrot|nativ|recompil|translat""").containsMatchIn(intro) -> {
                 val p = if (Regex("""\bswitch[\s_-]*2\b""").containsMatchIn(intro) && "switch 1" !in intro) Platform.SWITCH2 else Platform.SWITCH

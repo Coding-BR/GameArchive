@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 object Discovery {
     const val NAME = "gamearchive-discovery"
     const val CHANNEL = "recompilations"
-    val platforms = Platform.entries.filter { it != Platform.UNKNOWN }
+    val platforms = Platform.entries.filter { it != Platform.UNKNOWN && it != Platform.SWITCH_BOTH }
     fun prefs(c: Context) = c.getSharedPreferences("discovery", Context.MODE_PRIVATE)
     fun selected(c: Context) = platforms.firstOrNull { it.name == prefs(c).getString("platform","") } ?: Platform.X360
     fun routes(c: Context) = Route.monitors.filter { prefs(c).getBoolean("route_"+it.name,true) }
@@ -105,6 +105,19 @@ class Monitor(c: Context, params: WorkerParameters) : Worker(c, params) {
         val stale = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
         fun fresh(id: String) = (prior[id]?.checked ?: 0L) > stale
         val saved = db.all().associateBy { it.id }
+        val searchSwitch = Route.SWITCH_ANDROID in routes || p in setOf(Platform.SWITCH,Platform.SWITCH2)
+        if (searchSwitch && active()) {
+            // Enumerate recent public projects regardless of their title. Rotate focused queries too.
+            val provider = RepoUrl.EDEN
+            val edenRound = prefs.getInt("eden_round",0)
+            val termsEden = listOf("native","switch","android","nx2")
+            collect(provider) { Network.forgeSearch(provider,"",1 + (edenRound / 2) % 4) }
+            collect(provider) { Network.forgeSearch(provider,termsEden[edenRound % termsEden.size],1) }
+            val open = found.values.filter { it.url.startsWith("https://$provider/") && !fresh(it.id) }
+            open.maxByOrNull(Signals::switchPriority)?.let { extra[it.id] = it }
+            open.firstOrNull { it.id !in extra }?.let { extra[it.id] = it }
+            prefs.edit().putInt("eden_round",edenRound+1).apply()
+        }
         links.removeAll { fresh(RepoUrl.id("https://github.com/$it")) }
         fun addByPath(name: String) {
             if (!active()) return
@@ -160,7 +173,7 @@ class Monitor(c: Context, params: WorkerParameters) : Worker(c, params) {
             val checked = prior[r.id]?.checked ?: 0L
             now - checked > TimeUnit.DAYS.toMillis(7) && SourceCheck.matches(r,p)
         }.sortedBy { if (db.get(it.id) == null) 0 else 1 }.take(10)
-        val candidates = (extra.values.take(7) + regular.take(3) + regular).distinctBy { it.id }
+        val candidates = (extra.values.take(6) + regular.take(2) + extra.values + regular).distinctBy { it.id }
             .take(if (github.isNullOrBlank()) 8 else 10)
         var checked = 0
         val qualified = mutableListOf<Repo>()
@@ -181,6 +194,7 @@ class Monitor(c: Context, params: WorkerParameters) : Worker(c, params) {
                     val match = Signals.infer(candidate,readme,files,p)
                     val relevant = match != null && (match.route.isEmpty() ||
                         routes.any { it.name == match.route } ||
+                        (match.route == Route.SWITCH_ANDROID.name && searchSwitch) ||
                         (match.route == Route.APPLE_CANDIDATE.name && Route.GTA_MAC in routes))
                     if (match != null && relevant) {
                         r = match

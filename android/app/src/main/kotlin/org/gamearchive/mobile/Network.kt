@@ -11,12 +11,13 @@ class HttpError(val code: Int, message: String) : Exception(message)
 object Network {
     private fun request(url: String, bearer: String?, body: JSONObject? = null): JSONObject {
         val u = URL(url)
-        require(u.protocol == "https" && u.host in setOf("api.github.com", "openrouter.ai", "gitlab.com", "codeberg.org"))
+        require(u.protocol == "https" && (u.host in setOf("api.github.com", "openrouter.ai", "gitlab.com") || u.host in RepoUrl.forgejo))
+        require(bearer.isNullOrBlank() || u.host in setOf("api.github.com","openrouter.ai"))
         val c = (u.openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000; readTimeout = 90000
             instanceFollowRedirects = false
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "GameArchiveMobile/1.0")
+            setRequestProperty("User-Agent", "GameArchiveMobile/1.2.1")
             if (!bearer.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $bearer")
             if (body != null) {
                 requestMethod = "POST"; doOutput = true
@@ -82,7 +83,7 @@ object Network {
         val path = uri.path.trim('/')
         val obj = when (uri.host) {
             "gitlab.com" -> request("https://gitlab.com/api/v4/projects/" + URLEncoder.encode(path, "UTF-8"), null)
-            "codeberg.org" -> request("https://codeberg.org/api/v1/repos/$path", null)
+            in RepoUrl.forgejo -> request("https://"+uri.host+"/api/v1/repos/$path", null)
             else -> {
                 require(RepoUrl.normalize(url) == url)
                 val refs = Git.lsRemoteRepository().setRemote(url).setTimeout(20).call()
@@ -110,12 +111,12 @@ object Network {
         val q = URLEncoder.encode(term, "UTF-8")
         val a = when (host) {
             "gitlab.com" -> request("https://gitlab.com/api/v4/projects?visibility=public&order_by=last_activity_at&sort=desc&search=$q&per_page=30&page=$page", null).getJSONArray("items")
-            "codeberg.org" -> request("https://codeberg.org/api/v1/repos/search?q=$q&limit=30&page=$page&sort=updated&order=desc", null).getJSONArray("data")
+            in RepoUrl.forgejo -> request("https://$host/api/v1/repos/search?q=$q&limit=30&page=$page&sort=updated&order=desc&fork=false", null).getJSONArray("data")
             else -> error("Servidor sem busca integrada")
         }
         return (0 until a.length()).mapNotNull { i ->
             val o = a.getJSONObject(i)
-            if (o.optBoolean("archived") || o.optBoolean("fork")) null
+            if (o.optBoolean("archived") || o.optBoolean("fork") || o.optBoolean("empty")) null
             else runCatching { forgeRepo(o, host) }.getOrNull()
         }
     }
@@ -136,32 +137,43 @@ object Network {
             }
             return SourceCheck.inspect(files, incomplete = true)
         }
-        val json = when (uri.host) {
-            "github.com" -> request("https://api.github.com/repos/$path/git/trees/HEAD?recursive=1", token)
-            "codeberg.org" -> request("https://codeberg.org/api/v1/repos/$path/git/trees/HEAD?recursive=true", null)
+        val github = uri.host == "github.com"
+        val api = when (uri.host) {
+            "github.com" -> "https://api.github.com/repos/$path/git"
+            in RepoUrl.forgejo -> "https://"+uri.host+"/api/v1/repos/$path/git"
             else -> return Check(Grade.UNCERTAIN, "Verificação disponível após o clone local.")
         }
-        val a = json.getJSONArray("tree")
-        for (i in 0 until a.length()) {
-            val f = a.getJSONObject(i)
-            if (f.optString("type") == "blob" && f.optString("mode") != "120000")
-                files.add(Entry(f.getString("path"), f.optLong("size", -1), f.optString("sha")))
+        val auth = token.takeIf { github }
+        val tree = PagedTree()
+        for (page in 1..PagedTree.MAX_PAGES) {
+            val ref = tree.revision.ifEmpty { "HEAD" }
+            val query = if (github) "recursive=1" else "recursive=true&page=$page&per_page=1000"
+            val json = request("$api/trees/$ref?$query",auth)
+            val entries = json.getJSONArray("tree")
+            val paths = ArrayList<String>(entries.length())
+            for (i in 0 until entries.length()) {
+                val f = entries.getJSONObject(i)
+                val name = f.getString("path")
+                paths.add(name)
+                if (f.optString("type") == "blob" && f.optString("mode") != "120000")
+                    files.add(Entry(name, f.optLong("size", -1), f.optString("sha")))
+            }
+            tree.accept(json.getString("sha"), paths, json.optInt("total_count",-1), json.optBoolean("truncated"))
+            if (tree.complete || github || entries.length() == 0) break
         }
-        val read: ((Entry) -> String)? = if (uri.host != "github.com") null else { file ->
+        if (!tree.complete) return SourceCheck.inspect(files,incomplete=true)
+        val read: (Entry) -> String = { file ->
             require(file.sha.matches(Regex("[a-fA-F0-9]{40,64}")))
-            val blob = request("https://api.github.com/repos/$path/git/blobs/"+file.sha, token)
+            val blob = request("$api/blobs/"+file.sha, auth)
             require(blob.optString("encoding") == "base64")
             String(java.util.Base64.getMimeDecoder().decode(blob.getString("content")), Charsets.UTF_8)
         }
-        if (analyze != null && read != null) {
+        if (analyze != null) {
             val root = files.firstOrNull { it.path.lowercase() in setOf("readme.md","readme","readme.rst","readme.txt") && it.size in 1..524288 }
             val text = root?.let(read).orEmpty()
             if (!analyze(files,text)) return Check(Grade.UNCERTAIN, "Sinais técnicos insuficientes")
         }
-        return SourceCheck.inspect(files, json.optBoolean("truncated") || json.optInt("total_count") > a.length(),
-            recomp, r.description, read).copy(tree = json.optString("sha").takeIf {
-                it.matches(Regex("[a-f0-9]{40,64}"))
-            }.orEmpty())
+        return SourceCheck.inspect(files, false, recomp, r.description, read).copy(tree = tree.revision)
     }
     fun classifyAI(repos: List<Repo>, key: String): Map<String, Verdict> {
         require(repos.size in 1..12 && key.isNotBlank())
