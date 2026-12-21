@@ -17,9 +17,19 @@ A busca automática alterna consultas e páginas em GitHub, GitLab.com e Codeber
 
 A notificação de um novo candidato usa o canal **Novas recompilações**, sujeito à permissão de notificações, som configurado e modo Não Perturbe. O monitor adiciona metadados ao catálogo. Para poupar armazenamento e dados móveis, o usuário inicia os clones.
 
+## Perfis técnicos e descoberta
+
+Em **Monitor** escolha a plataforma principal e marque os perfis adicionais de GTA VI para macOS, macOS para Android e Switch para Android. As buscas complementares usam o GitHub. Em **Filtros → Perfil técnico** selecione uma dessas rotas ou os candidatos Apple Silicon que ainda não identificam o jogo. A seleção de console continua valendo em conjunto. Limpe os filtros para voltar a todos.
+
+O aplicativo começa por referências públicas e alterna consultas no conteúdo dos READMEs. Examina links entre projetos, nomes de componentes e receitas de compilação. Também revisita por rodada um item sem plataforma identificada do catálogo. Pode reconhecer combinações de carregadores, APIs gráficas e componentes de tradução mesmo sem palavras relevantes na descrição. Avalia até dois links relacionados por rodada, com fila local limitada a 150 referências. Analisa no máximo oito candidatos por ciclo sem token ou dez com token. A pesquisa é amostral e o resultado depende da disponibilidade dos provedores.
+
+A identificação de um alvo usa sinais próprios do projeto. Uma simples menção ou um link de terceiros não comprova compatibilidade. O app separa camadas de compatibilidade, reescrita de código e ports. Mesmo projetos sem licença identificada podem passar na triagem. A classificação técnica não atribui permissões de redistribuição.
+
+O arquivo de metadados `app/src/main/assets/references.tsv` registra inspeções públicas das referências, sem incorporar código externo. O app só usa essas evidências para corrigir uma amostra inconclusiva da mesma URL e revisão Git, preservando decisões manuais. Para regenerar após compilar, execute `tools/VerifyReferences.java` com Java 21 em modo de arquivo fonte, no diretório android, incluindo `app/build/tmp/kotlin-classes/debug` e o JAR kotlin-stdlib 2.2.20 no classpath. A ferramenta usa a CLI gh autenticada e as regras Kotlin locais. Recompile para incorporar a atualização.
+
 ## Como interpretar o resultado
 
-- **Indícios de fonte e build** exige ao menos três arquivos de implementação relevantes fora de pastas de terceiros, um arquivo de compilação reconhecido e um arquivo de licença na raiz. No monitor, os arquivos devem ser de linguagens usadas na implementação nativa. No GitHub também se lê uma amostra de fonte e do arquivo de compilação. No GitLab e Codeberg a análise usa a listagem, com tamanhos quando disponíveis.
+- **Indícios de fonte e build** exige ao menos três arquivos de implementação relevantes fora de pastas de terceiros e um arquivo de compilação reconhecido. A presença de licença é uma informação independente e não determina se o projeto funciona. No monitor, os arquivos devem ser de linguagens usadas na implementação nativa. No GitHub também se lê uma amostra de fonte e do arquivo de compilação. No GitLab e Codeberg a análise usa a listagem, com tamanhos quando disponíveis.
 - **Em desenvolvimento** sinaliza indicações explícitas na descrição. Esses itens ficam separados para revisão.
 - **Só binários ou APK** indica pacotes encontrados sem arquivos de implementação reconhecidos. Uma listagem truncada fica pendente de revisão.
 - Outros servidores HTTPS recebem análise local após a clonagem. **Verificar código-fonte** reavalia o checkout quando houver um clone. Não se executa código dos repositórios.

@@ -10,14 +10,14 @@ enum class Platform(val label: String) {
     PS3("PlayStation 3"), PS2("PlayStation 2"), PS1("PlayStation 1"),
     PSP("PSP"), VITA("PS Vita"), WIIU("Wii U"), WII("Wii"),
     GAMECUBE("GameCube"), N64("Nintendo 64"), GBA("Game Boy Advance"),
-    SNES("Super Nintendo"), DREAMCAST("Dreamcast"), PC("PC"),
+    SNES("Super Nintendo"), DREAMCAST("Dreamcast"), PC("PC"), MAC("macOS"),
     XONE("Xbox One"), XSERIES("Xbox Series"), NES("Nintendo Entertainment System"),
     GB("Game Boy"), GBC("Game Boy Color"), DS("Nintendo DS"), N3DS("Nintendo 3DS"),
     GENESIS("Mega Drive / Genesis"), SATURN("Sega Saturn"), UNKNOWN("Revisar")
 }
 enum class Kind(val label: String) {
     RECOMPILER("Recompilador"), EMULATOR("Emulador"), PORT("Port"),
-    TOOL("Ferramenta"), OTHER("Outro"), REVIEW("Revisar")
+    REWRITER("Reescrita de código"), RUNTIME("Camada de compatibilidade"), TOOL("Ferramenta"), OTHER("Outro"), REVIEW("Revisar")
 }
 data class Verdict(val platform: Platform, val kind: Kind, val evidence: String)
 data class Repo(
@@ -25,7 +25,8 @@ data class Repo(
     val hint: String = "", val platform: Platform = Platform.UNKNOWN,
     val kind: Kind = Kind.REVIEW, val evidence: String = "",
     val source: String = "local", val state: String = "catalog",
-    val path: String = "", val error: String = "", val reviewed: Boolean = false
+    val path: String = "", val error: String = "", val reviewed: Boolean = false,
+    val route: String = ""
 )
 object Classifier {
     private val patterns = listOf(

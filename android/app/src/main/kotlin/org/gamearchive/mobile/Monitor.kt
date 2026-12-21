@@ -14,7 +14,11 @@ object Discovery {
     val platforms = Platform.entries.filter { it != Platform.UNKNOWN }
     fun prefs(c: Context) = c.getSharedPreferences("discovery", Context.MODE_PRIVATE)
     fun selected(c: Context) = platforms.firstOrNull { it.name == prefs(c).getString("platform","") } ?: Platform.X360
-    fun start(c: Context, p: Platform) {
+    fun routes(c: Context) = Route.monitors.filter { prefs(c).getBoolean("route_"+it.name,true) }
+    fun start(c: Context, p: Platform, routes: List<Route>) {
+        prefs(c).edit().apply {
+            for (route in Route.monitors) putBoolean("route_"+route.name,route in routes)
+        }.apply()
         prefs(c).edit().putBoolean("enabled",true).putString("platform",p.name)
             .putString("status","Aguardando rede e agendamento").apply()
         val request = PeriodicWorkRequest.Builder(Monitor::class.java, 1, TimeUnit.HOURS)
@@ -37,7 +41,7 @@ object Discovery {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val pending = PendingIntent.getActivity(c, 101, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         nm.notify(r.id, 101, Notification.Builder(c, CHANNEL).setSmallIcon(android.R.drawable.stat_notify_more)
-            .setContentTitle("Novo projeto de " + r.platform.label).setContentText(r.title)
+            .setContentTitle("Novo projeto · " + (Route.labelOf(r.route) ?: r.platform.label)).setContentText(r.title)
             .setContentIntent(pending).setAutoCancel(true).build())
     }
 }
@@ -94,31 +98,112 @@ class Monitor(c: Context, params: WorkerParameters) : Worker(c, params) {
         for (host in listOf("gitlab.com","codeberg.org")) collect(host) { Network.forgeSearch(host,term,page) }
         if (!active()) return
         val prior = db.checks()
+        val routes = Discovery.routes(ctx)
+        val extra = linkedMapOf<String,Repo>()
+        val round = prefs.getInt("route_round",0)
+        val links = prefs.getStringSet("links",emptySet()).orEmpty().toMutableSet()
+        val stale = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7)
+        fun fresh(id: String) = (prior[id]?.checked ?: 0L) > stale
+        val saved = db.all().associateBy { it.id }
+        links.removeAll { fresh(RepoUrl.id("https://github.com/$it")) }
+        fun addByPath(name: String) {
+            if (!active()) return
+            val url = RepoUrl.normalize("https://github.com/$name") ?: return
+            val id = RepoUrl.id(url)
+            if (fresh(id) || extra.containsKey(id)) return
+            try {
+                extra[id] = saved[id] ?: Network.publicGithub(url,github)
+            } catch (e: HttpError) {
+                if (e.code in listOf(404,451)) {
+                    links.remove(name)
+                    db.recordCheck(id,Check(Grade.UNCERTAIN,"Indisponível"))
+                }
+                else throw e
+            }
+        }
+        for (route in routes) for (name in route.references) {
+            if (!active()) return
+            try { addByPath(name) } catch (e: Exception) { errors.add("GitHub "+reason(e)) }
+        }
+        // A related project can have a blank description and an unrelated name.
+        if (routes.isNotEmpty()) {
+            for (name in links.sorted().take(2)) {
+                if (!active()) return
+                try { addByPath(name) }
+                catch (e: Exception) { errors.add("GitHub "+reason(e)) }
+            }
+        }
+        // Revisit a catalog item with no platform clues, even when its README is absent.
+        if (routes.isNotEmpty()) {
+            val unresolved = saved.values.filter { it.platform == Platform.UNKNOWN && !it.reviewed &&
+                it.url.startsWith("https://github.com/") && it.route.isEmpty() && !fresh(it.id) && it.id !in extra }
+            if (unresolved.isNotEmpty()) {
+                val lead = unresolved[round % unresolved.size]
+                extra[lead.id] = lead
+            }
+        }
+        val deepTerms = routes.map { it.searches[round % it.searches.size] } +
+            if (p == Platform.X360) listOf(if (round % 2 == 0) "XenonRecomp" else "ReXGlue") else emptyList()
+        for (termQuery in deepTerms) {
+            if (!active()) return
+            try {
+                val matches = Network.githubSearch("$termQuery in:readme fork:true", 1 + (round / 5) % 3, github)
+                    .filterNot { fresh(it.id) || it.id in extra }
+                val lead = matches.firstOrNull { it.title.substringAfter('/').lowercase().let { name ->
+                    !name.startsWith("awesome-") && !name.contains("launcher") && !name.contains("list-of") } }
+                if (lead != null) extra[lead.id] = lead
+            } catch (e: Exception) { errors.add("README "+reason(e)) }
+        }
+        prefs.edit().putInt("route_round",round+1).apply()
         val now = System.currentTimeMillis()
-        val candidates = found.values.filter { r ->
+        val regular = found.values.filter { r ->
             val checked = prior[r.id]?.checked ?: 0L
             now - checked > TimeUnit.DAYS.toMillis(7) && SourceCheck.matches(r,p)
         }.sortedBy { if (db.get(it.id) == null) 0 else 1 }.take(10)
+        val candidates = (extra.values.take(7) + regular.take(3) + regular).distinctBy { it.id }
+            .take(if (github.isNullOrBlank()) 8 else 10)
         var checked = 0
         val qualified = mutableListOf<Repo>()
         val inspections = mutableMapOf<String,Check>()
         val trees = db.knownTrees().toMutableSet()
         val needsReview = mutableListOf<Repo>()
         val blocked = mutableSetOf<String>()
-        for (r in candidates) {
+        var tagged = 0
+        val profiled = mutableListOf<Repo>()
+        for (candidate in candidates) {
+            var r = candidate
             val host = java.net.URI(r.url).host
             if (host in blocked) continue
             if (!active()) return
             try {
-                val check = Network.inspect(r,github,true)
+                val deep = r.id in extra
+                val check = if (!deep) Network.inspect(r,github,true) else Network.inspect(candidate,github,true) { files, readme ->
+                    val match = Signals.infer(candidate,readme,files,p)
+                    val relevant = match != null && (match.route.isEmpty() ||
+                        routes.any { it.name == match.route } ||
+                        (match.route == Route.APPLE_CANDIDATE.name && Route.GTA_MAC in routes))
+                    if (match != null && relevant) {
+                        r = match
+                        val name = r.url.removePrefix("https://github.com/")
+                        val refs = Signals.related(readme,name).filterNot { fresh(RepoUrl.id("https://github.com/$it")) }
+                        links.addAll(refs)
+                    }
+                    relevant || SourceCheck.matches(candidate,p)
+                }
                 if (!active()) return
+                links.removeAll { it.equals(candidate.url.removePrefix("https://github.com/"),true) }
                 checked++
                 val new = db.get(r.id) == null
                 if (check.tree.isNotEmpty() && !trees.add(check.tree) && new) {
                     db.recordCheck(r.id,check.copy(grade=Grade.UNCERTAIN,detail="Árvore Git repetida"))
                     continue
                 }
-                if (check.grade == Grade.SOURCE && new) {
+                if (deep && (r.route.isNotEmpty() || r.platform != candidate.platform) && check.grade in setOf(Grade.SOURCE,Grade.PARTIAL)) {
+                    val entry = r.copy(source="Monitor")
+                    if (new) profiled.add(entry) else db.tagExisting(entry)
+                    if (new) inspections[r.id] = check else db.recordCheck(r.id,check)
+                    tagged++
+                } else if (check.grade == Grade.SOURCE && new) {
                     inspections[r.id] = check
                     qualified.add(r.copy(source = "Monitor", evidence = r.evidence + "\n" + check.detail))
                 } else {
@@ -132,16 +217,30 @@ class Monitor(c: Context, params: WorkerParameters) : Worker(c, params) {
             }
         }
         if (!active()) return
+        prefs.edit().putStringSet("links",links.sorted().take(150).toSet()).apply()
         val ai = if (ctx.getSharedPreferences("app",Context.MODE_PRIVATE).getBoolean("auto_ai",false))
             secrets.get("openrouter") else null
-        val verdicts = if (ai != null && qualified.isNotEmpty()) try {
-            Network.classifyAI(qualified,ai).also {
-                if (it.size != qualified.size) errors.add("IA devolveu apenas "+it.size+" classificações válidas")
+        val batch = qualified + profiled
+        val verdicts = if (ai != null && batch.isNotEmpty()) try {
+            Network.classifyAI(batch,ai).also {
+                if (it.size != batch.size) errors.add("IA devolveu apenas "+it.size+" classificações válidas")
             }
         } catch (e: Exception) { errors.add("OpenRouter "+reason(e)); emptyMap() } else emptyMap()
         if (!active()) return
         for (r in needsReview) db.insert(r)
         var added = 0
+        for (r in profiled) {
+            if (!active()) return
+            val suggestion = verdicts[r.id]
+            val savedProfile = if (suggestion != null && suggestion.platform == r.platform && suggestion.kind == r.kind)
+                r.copy(reviewed=true,evidence=r.evidence+" · "+suggestion.evidence) else r
+            if (db.insert(savedProfile)) {
+                added++
+                val result = inspections.getValue(r.id)
+                db.recordCheck(r.id,result)
+                if (r.kind != Kind.REVIEW && result.grade == Grade.SOURCE) Discovery.announce(ctx,r)
+            }
+        }
         for (r in qualified) {
             if (!active()) return
             val v = verdicts[r.id]
@@ -162,7 +261,7 @@ class Monitor(c: Context, params: WorkerParameters) : Worker(c, params) {
         if (!active()) return
         prefs.edit().putInt("cycle_"+p.name,cycle+1).apply()
         val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(java.util.Date())
-        status("$time · "+found.size+" resultados · $checked inspeções · $added novos · "+needsReview.size+" em desenvolvimento"+
+        status("$time · $checked inspeções · $added novos · $tagged por perfil"+
             (if (ai != null) " · IA "+verdicts.size else " · regras locais") +
             if (errors.isEmpty()) "" else "\n"+errors.joinToString(" · "))
     }

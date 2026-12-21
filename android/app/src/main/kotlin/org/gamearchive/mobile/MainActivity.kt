@@ -126,6 +126,7 @@ class MainActivity : Activity() {
                 }
                 prefs.edit().putBoolean("rules_v2", true).apply()
             }
+            db.refreshReferences(this)
             Unit
         }) { refresh() }
     }
@@ -177,12 +178,12 @@ class MainActivity : Activity() {
                 5 -> it.platform==Platform.UNKNOWN || it.kind==Kind.REVIEW || grade in setOf(Grade.UNCERTAIN,Grade.PARTIAL)
                 else -> true
             }
-            inGroup && (selectedGrade == null || selectedGrade == grade) &&
+            inGroup && (routeFilter == null || routeFilter?.name == it.route) && (selectedGrade == null || selectedGrade == grade) &&
                 (selectedHost == null || Uri.parse(it.url).host == selectedHost) &&
             (p == null || it.platform == p) && (k == null || it.kind == k) &&
-                (q.isBlank() || (it.title + " " + it.description + " " + it.url + " " + it.hint).contains(q, true))
+                (q.isBlank() || (it.title + " " + it.description + " " + it.url + " " + it.hint + " " + Route.labelOf(it.route).orEmpty()).contains(q, true))
         }
-        resultCount.text = listOfNotNull(visible.size.toString()+" resultados",groups[group],selectedGrade?.label,selectedHost).joinToString(" · ")
+        resultCount.text = listOfNotNull(visible.size.toString()+" resultados",groups[group],routeFilter?.label,selectedGrade?.label,selectedHost).joinToString(" · ")
         if (list.adapter != null) {
             (list.adapter as BaseAdapter).notifyDataSetChanged()
             return
@@ -197,6 +198,7 @@ class MainActivity : Activity() {
                 box.addView(label(r.title, 16f).apply { setTypeface(typeface, 1) })
                 box.addView(label(r.platform.label + " · " + r.kind.label + " · " + stateLabel(r.state), 13f)
                     .apply { setTextColor(Color.rgb(42, 83, 128)) })
+                Route.labelOf(r.route)?.let { box.addView(label(it,13f).apply { setTextColor(Color.rgb(0,100,95)) }) }
                 checks[r.id]?.let { box.addView(label(it.grade.label,12f)) }
                 if (r.error.isNotBlank()) box.addView(label(r.error, 12f))
                 return box
@@ -237,6 +239,7 @@ class MainActivity : Activity() {
         if (r.path.isNotBlank()) actions += "Exportar clone em ZIP" to { export(r) }
         actions += "Abrir repositório" to { open(r.url) }
         val body = column().apply { setPadding(dp(20), dp(10), dp(20), dp(10)) }
+        Route.labelOf(r.route)?.let { body.addView(label(it,16f)) }
         body.addView(label(r.platform.label + " · " + r.kind.label + "\n" + r.description +
             "\n\n" + r.evidence.substringBefore("\n") + "\n" + (checks[id]?.detail ?: "Conteúdo ainda não verificado") + "\n" + r.url + if (r.path.isNotBlank()) "\n" + r.path else ""))
         val dialog = AlertDialog.Builder(this).setTitle(r.title)
@@ -270,7 +273,7 @@ class MainActivity : Activity() {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, Kind.entries.map { it.label })
             setSelection(r.kind.ordinal)
         }
-        box.addView(label("Console de origem")); box.addView(p); box.addView(label("Tipo")); box.addView(k)
+        box.addView(label("Plataforma principal")); box.addView(p); box.addView(label("Tipo")); box.addView(k)
         AlertDialog.Builder(this).setTitle("Classificação manual").setView(box)
             .setPositiveButton("Salvar") { _, _ ->
                 applyVerdict(r, Verdict(Platform.entries[p.selectedItemPosition], Kind.entries[k.selectedItemPosition],
@@ -404,13 +407,14 @@ class MainActivity : Activity() {
                 }) { n -> refresh(); alert("Revisão concluída", "$n de ${batch.size} classificações válidas aplicadas.") }
             }.setNegativeButton("Cancelar", null).show()
     }
-private val watch by lazy { Discovery.prefs(this) }
+    private val watch by lazy { Discovery.prefs(this) }
     private lateinit var watchButton: Button
     private lateinit var resultCount: TextView
     private val groups = listOf("Todos", "Descobertos pelo monitor", "Baixados", "Na fila", "Com erros", "Para revisar")
     private var group = 0
     private var selectedGrade: Grade? = null
     private var selectedHost: String? = null
+    private var routeFilter: Route? = null
     private var checks = emptyMap<String,Check>()
     private var discoveries = emptyList<String>()
     private fun selectMenu() {
@@ -442,17 +446,19 @@ private val watch by lazy { Discovery.prefs(this) }
             return spinner
         }
         val section = options("Coleção",groups,group)
+        val route = options("Perfil técnico",listOf("Todos os perfis")+Route.entries.map { it.label },(routeFilter?.ordinal ?: -1)+1)
         val grade = options("Conteúdo",listOf("Todos os conteúdos")+Grade.entries.map { it.label },(selectedGrade?.ordinal ?: -1)+1)
         val hosts = all.map { Uri.parse(it.url).host.orEmpty() }.distinct().sorted()
         val host = options("Servidor",listOf("Todos os servidores")+hosts,hosts.indexOf(selectedHost)+1)
         AlertDialog.Builder(this).setTitle("Filtrar biblioteca").setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Aplicar") { _,_ ->
                 group = section.selectedItemPosition
+                routeFilter = Route.entries.getOrNull(route.selectedItemPosition-1)
                 selectedGrade = Grade.entries.getOrNull(grade.selectedItemPosition-1)
                 selectedHost = hosts.getOrNull(host.selectedItemPosition-1)
                 render()
             }.setNeutralButton("Limpar tudo") { _,_ ->
-                group=0; selectedGrade=null; selectedHost=null
+                group=0; selectedGrade=null; selectedHost=null; routeFilter=null
                 search.setText(""); platform.setSelection(0); kind.setSelection(0); render()
             }.setNegativeButton("Cancelar",null).show()
     }
@@ -464,9 +470,17 @@ private val watch by lazy { Discovery.prefs(this) }
             adapter = ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,choices.map { it.label })
             setSelection(choices.indexOf(Discovery.selected(this@MainActivity)))
         }
-        box.addView(label("Console de origem"))
+        box.addView(label("Plataforma principal"))
         box.addView(selector)
-        box.addView(label("Busca aproximadamente a cada hora no GitHub, GitLab e Codeberg com rede e bateria disponível. Adiciona ao catálogo e avisa com som se permitido pelo Android. Downloads ficam sob seu controle."))
+        box.addView(label("Monitorar também no GitHub"))
+        val tracks = Route.monitors.associateWith { route ->
+            CheckBox(this).apply {
+                text = route.label
+                isChecked = route in Discovery.routes(this@MainActivity)
+                box.addView(this)
+            }
+        }
+        box.addView(label("Busca horária com rede e bateria. Analisa READMEs, projetos relacionados e arquivos. A licença é informativa. Confira os resultados em Filtros → Perfil técnico."))
         box.addView(label("\n"+watch.getString("status","Ainda não iniciado"),13f))
         val dialog = AlertDialog.Builder(this).setTitle("Monitor de recompilações")
             .setView(ScrollView(this).apply { addView(box) }).setNegativeButton("Fechar",null).create()
@@ -476,11 +490,11 @@ private val watch by lazy { Discovery.prefs(this) }
         box.addView(button(if (enabled) "Aplicar e verificar agora" else "Iniciar monitor") {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
-            Discovery.start(this,choices[selector.selectedItemPosition])
+            Discovery.start(this,choices[selector.selectedItemPosition],tracks.filterValues { it.isChecked }.keys.toList())
             dialog.dismiss(); refresh()
         })
         box.addView(button("Ver descobertas") {
-            dialog.dismiss(); group=1; selectedGrade=null; selectedHost=null
+            dialog.dismiss(); group=1; selectedGrade=null; selectedHost=null; routeFilter=null
             search.setText(""); platform.setSelection(0); kind.setSelection(0); refresh()
         })
         dialog.show()
