@@ -15,16 +15,72 @@ object Discovery {
     fun prefs(c: Context) = c.getSharedPreferences("discovery", Context.MODE_PRIVATE)
     fun selected(c: Context) = platforms.firstOrNull { it.name == prefs(c).getString("platform","") } ?: Platform.X360
     fun routes(c: Context) = Route.monitors.filter { prefs(c).getBoolean("route_"+it.name,true) }
-    fun start(c: Context, p: Platform, routes: List<Route>) {
+    fun autoUpdate(c: Context) = prefs(c).getBoolean("auto_update", true)
+    fun start(c: Context, p: Platform, routes: List<Route>, autoUpdate: Boolean = true) {
         prefs(c).edit().apply {
             for (route in Route.monitors) putBoolean("route_"+route.name,route in routes)
         }.apply()
-        prefs(c).edit().putBoolean("enabled",true).putString("platform",p.name)
+        prefs(c).edit().putBoolean("enabled",true).putBoolean("auto_update", autoUpdate)
+            .putString("platform",p.name)
             .putString("status","Aguardando rede e agendamento").apply()
         val request = PeriodicWorkRequest.Builder(Monitor::class.java, 1, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED)
                 .setRequiresBatteryNotLow(true).build()).build()
         WorkManager.getInstance(c).enqueueUniquePeriodicWork(NAME, ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE, request)
+    }
+    fun announceUpdates(c: Context, count: Int, sampleTitle: String) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(CHANNEL, "Novas recompilações", NotificationManager.IMPORTANCE_HIGH)
+        channel.setSound(Settings.System.DEFAULT_NOTIFICATION_URI, AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+        nm.createNotificationChannel(channel)
+        if (!nm.areNotificationsEnabled()) return
+        val open = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pending = PendingIntent.getActivity(c, 102, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val text = if (count == 1) "$sampleTitle tem commits novos" else "$count repositórios têm commits novos (ex.: $sampleTitle)"
+        nm.notify("updates", 102, Notification.Builder(c, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("Atualizações disponíveis")
+            .setContentText(text)
+            .setContentIntent(pending).setAutoCancel(true).build())
+    }
+    /** Compare local HEAD commit against remote HEAD via ls-remote and queue outdated repos for fetch. */
+    fun checkLocalUpdates(c: Context, startIfPossible: Boolean): Pair<Int, Int> {
+        val db = Catalog.get(c)
+        val storage = Storage(c)
+        val locals = db.all().filter { it.path.isNotBlank() && it.state == "ready" }
+        var checked = 0
+        var queued = 0
+        var sampleTitle = ""
+        for (r in locals) {
+            val dir = runCatching { storage.resolve(r.path) }.getOrNull() ?: continue
+            if (!java.io.File(dir, ".git").exists()) continue
+            val localHead = runCatching {
+                org.eclipse.jgit.api.Git.open(dir).use { it.repository.resolve("HEAD")?.name }
+            }.getOrNull() ?: continue
+            checked++
+            val remoteHead = runCatching {
+                org.eclipse.jgit.api.Git.lsRemoteRepository()
+                    .setRemote(RepoUrl.gitEndpoint(r.url))
+                    .setHeads(false).setTags(false).setTimeout(20).call()
+                    .firstOrNull { it.name == "HEAD" }?.objectId?.name
+            }.getOrNull() ?: continue
+            if (!remoteHead.equals(localHead, ignoreCase = true)) {
+                db.save(r.copy(state = "queued_fetch", error = ""))
+                if (sampleTitle.isBlank()) sampleTitle = r.title
+                queued++
+            }
+        }
+        if (queued > 0) {
+            announceUpdates(c, queued, sampleTitle)
+            c.sendBroadcast(Intent(DownloadService.CHANGED).setPackage(c.packageName))
+            if (startIfPossible && !DownloadService.running && storage.root.usableSpace >= 512L * 1024 * 1024) {
+                runCatching {
+                    c.startForegroundService(Intent(c, DownloadService::class.java).setAction(DownloadService.START))
+                }
+            }
+        }
+        return checked to queued
     }
     fun pause(c: Context) {
         prefs(c).edit().putBoolean("enabled",false).putString("status","Pausado").apply()
@@ -273,10 +329,15 @@ class Monitor(c: Context, params: WorkerParameters) : Worker(c, params) {
             }
         }
         if (!active()) return
+        val updateSummary = if (Discovery.autoUpdate(ctx) && !DownloadService.running) {
+            val (uChecked, uQueued) = Discovery.checkLocalUpdates(ctx, startIfPossible = true)
+            if (uQueued > 0) " · $uQueued com commits novos" else if (uChecked > 0) " · $uChecked salvos verificados" else ""
+        } else ""
         prefs.edit().putInt("cycle_"+p.name,cycle+1).apply()
         val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(java.util.Date())
         status("$time · $checked inspeções · $added novos · $tagged por perfil"+
             (if (ai != null) " · IA "+verdicts.size else " · regras locais") +
+            updateSummary +
             if (errors.isEmpty()) "" else "\n"+errors.joinToString(" · "))
     }
     private fun reason(e: Exception) = if (e is HttpError) "HTTP "+e.code else e.javaClass.simpleName

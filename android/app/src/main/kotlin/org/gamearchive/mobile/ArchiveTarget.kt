@@ -25,7 +25,13 @@ class SharedFolder(private val context: Context, private val tree: Uri): Archive
     fun description() = DocumentsContract.getTreeDocumentId(tree)
     override fun write(repo: Repo, revision: String, content: (OutputStream) -> Unit) {
         var dir = requireNotNull(DocumentFile.fromTreeUri(context,tree))
-        for (segment in listOf(repo.platform.label.replace("/", "-"),repo.kind.label)) {
+        val segments = buildList {
+            add(repo.kind.label.replace("/", "-"))
+            val routeFolder = Route.folderOf(repo.route)
+            if (routeFolder.isNotBlank()) add(routeFolder)
+            add(repo.platform.label.replace("/", "-"))
+        }
+        for (segment in segments) {
             dir = dir.findFile(segment) ?: dir.createDirectory(segment) ?: error("Falha ao criar pasta $segment")
             require(dir.isDirectory)
         }

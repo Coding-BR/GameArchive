@@ -16,9 +16,17 @@ class Storage(context: Context) {
         require(f.path.startsWith(root.path + File.separator)) { "Caminho fora do acervo" }
         return f
     }
+    fun destinationSegments(r: Repo): List<String> = buildList {
+        add(r.kind.label.replace("/", "-"))
+        val routeFolder = Route.folderOf(r.route)
+        if (routeFolder.isNotBlank()) add(routeFolder)
+        add(r.platform.label.replace("/", "-"))
+    }
+    fun destinationLabel(r: Repo): String = destinationSegments(r).joinToString(" / ")
     fun destination(r: Repo): String {
         val name = RepoUrl.name(r.url).replace(Regex("[^A-Za-z0-9._-]"), "_").take(70)
-        return r.platform.name + "/" + r.kind.name + "/" + name + "-" + r.id
+        val routePart = if (r.route.isNotBlank()) r.route + "/" else ""
+        return r.kind.name + "/" + routePart + r.platform.name + "/" + name + "-" + r.id
     }
     fun partial(id: String): File {
         require(id.matches(Regex("[0-9a-f]{24}")))

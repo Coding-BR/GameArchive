@@ -9,8 +9,8 @@ android {
         applicationId = "org.gamearchive.mobile"
         minSdk = 30
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 10
+        versionName = "1.2.7"
         testInstrumentationRunner = "android.app.InstrumentationTestRunner"
     }
     compileOptions {

@@ -12,6 +12,13 @@ enum class Route(val label: String, val references: List<String>,val searches: L
     companion object {
         val monitors = entries.filter { it.searches.isNotEmpty() }
         fun labelOf(name: String) = entries.firstOrNull { it.name == name }?.label
+        fun folderOf(name: String): String = when (name) {
+            GTA_MAC.name -> "GTA VI para macOS"
+            MAC_ANDROID.name -> "macOS para Android"
+            SWITCH_ANDROID.name -> "Switch para Android"
+            APPLE_CANDIDATE.name -> "Apple Silicon - a confirmar"
+            else -> ""
+        }
     }
 }
 
