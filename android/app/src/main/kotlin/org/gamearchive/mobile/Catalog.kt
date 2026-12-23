@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 
 class Catalog private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "catalog.db", null, 4) {
+    SQLiteOpenHelper(context.applicationContext, "catalog.db", null, 5) {
     companion object {
         @Volatile private var instance: Catalog? = null
         fun get(context: Context): Catalog = instance ?: synchronized(this) {
@@ -21,10 +21,14 @@ class Catalog private constructor(context: Context) :
             description TEXT NOT NULL, hint TEXT NOT NULL, platform TEXT NOT NULL,
             kind TEXT NOT NULL, evidence TEXT NOT NULL, source TEXT NOT NULL,
             state TEXT NOT NULL, path TEXT NOT NULL, error TEXT NOT NULL,
-            reviewed INTEGER NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '')""")
+            reviewed INTEGER NOT NULL DEFAULT 0, route TEXT NOT NULL DEFAULT '',
+            head TEXT NOT NULL DEFAULT '')""")
         createChecks(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE repos ADD COLUMN head TEXT NOT NULL DEFAULT ''")
+        }
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE repos ADD COLUMN route TEXT NOT NULL DEFAULT ''")
             if (oldVersion >= 2) db.execSQL("UPDATE checks SET checked=0 WHERE grade='UNCERTAIN' AND detail LIKE '%licença não localizada%'")
@@ -71,14 +75,15 @@ class Catalog private constructor(context: Context) :
         put("evidence", r.evidence); put("source", r.source)
         put("state", r.state); put("path", r.path); put("error", r.error)
         put("reviewed", if (r.reviewed) 1 else 0)
-        put("route",r.route)
+        put("route", r.route)
+        put("head", r.head)
     }
     private fun row(c: Cursor): Repo {
         fun s(key: String) = c.getString(c.getColumnIndexOrThrow(key)).orEmpty()
         return Repo(s("id"), s("url"), s("title"), s("description"), s("hint"),
             runCatching { Platform.valueOf(s("platform")) }.getOrDefault(Platform.UNKNOWN),
             runCatching { Kind.valueOf(s("kind")) }.getOrDefault(Kind.REVIEW),
-            s("evidence"), s("source"), s("state"), s("path"), s("error"), s("reviewed") == "1",s("route"))
+            s("evidence"), s("source"), s("state"), s("path"), s("error"), s("reviewed") == "1", s("route"), s("head"))
     }
     fun insert(r: Repo): Boolean = writableDatabase.insertWithOnConflict(
         "repos", null, values(r), SQLiteDatabase.CONFLICT_IGNORE) != -1L

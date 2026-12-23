@@ -53,11 +53,8 @@ object Discovery {
         var queued = 0
         var sampleTitle = ""
         for (r in locals) {
-            val dir = runCatching { storage.resolve(r.path) }.getOrNull() ?: continue
-            if (!java.io.File(dir, ".git").exists()) continue
-            val localHead = runCatching {
-                org.eclipse.jgit.api.Git.open(dir).use { it.repository.resolve("HEAD")?.name }
-            }.getOrNull() ?: continue
+            val localHead = storage.readHead(r)
+            if (localHead.isBlank()) continue
             checked++
             val remoteHead = runCatching {
                 org.eclipse.jgit.api.Git.lsRemoteRepository()

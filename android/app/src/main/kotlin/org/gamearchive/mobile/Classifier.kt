@@ -30,7 +30,7 @@ data class Repo(
     val kind: Kind = Kind.REVIEW, val evidence: String = "",
     val source: String = "local", val state: String = "catalog",
     val path: String = "", val error: String = "", val reviewed: Boolean = false,
-    val route: String = ""
+    val route: String = "", val head: String = ""
 )
 object Classifier {
     val dualSwitch = Regex("""\bswitch\s*(?:1\s*)?(?:and|e|&|/|\+)\s*(?:switch\s*)?2\b""",RegexOption.IGNORE_CASE)

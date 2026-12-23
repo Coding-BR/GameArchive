@@ -848,11 +848,13 @@ class MainActivity : Activity() {
     private fun detail(id: String) {
         val r = db.get(id) ?: return
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        val hasLocal = storage.hasWorkingCopy(r)
         val primaryLabel = when {
             r.state == "error" && r.path.isBlank() -> "↻ Tentar baixar novamente"
             r.state == "error" -> "↻ Tentar atualizar novamente"
             r.path.isBlank() -> "Adicionar à fila de download"
-            else -> "Enfileirar atualização Git"
+            hasLocal -> "Enfileirar atualização Git"
+            else -> "↻ Atualizar arquivo .tar.xz"
         }
         actions += primaryLabel to {
             if (idle()) {
@@ -875,7 +877,7 @@ class MainActivity : Activity() {
         }
         actions += "Verificar código-fonte" to { inspect(r) }
         actions += "Editar classificação" to { editClassification(r) }
-        if (r.path.isNotBlank()) actions += "Exportar clone em ZIP" to { export(r) }
+        if (storage.hasWorkingCopy(r)) actions += "Exportar clone em ZIP" to { export(r) }
         actions += "Abrir repositório" to { open(r.url) }
 
         val body = column().apply { setPadding(dp(20), dp(10), dp(20), dp(10)) }
@@ -924,7 +926,10 @@ class MainActivity : Activity() {
                 r.platform.label + " · " + r.kind.label + "\n" + r.description +
                     "\n\n" + r.evidence.substringBefore("\n") + "\n" +
                     (checks[id]?.detail ?: "Conteúdo ainda não verificado") + "\n" + r.url +
-                    if (r.path.isNotBlank()) "\nSalvo localmente em: ${r.path}" else ""
+                    (if (r.head.isNotBlank()) "\nHEAD salvo: ${r.head.take(12)}" else "") +
+                    if (storage.hasWorkingCopy(r)) "\nCópia interna: ${r.path}"
+                    else if (r.path.isNotBlank()) "\nCompactado em .tar.xz (cópia interna liberada)"
+                    else ""
             )
         )
         val dialog = AlertDialog.Builder(this).setTitle(r.title)
@@ -936,7 +941,7 @@ class MainActivity : Activity() {
 
     private fun applyVerdict(r: Repo, v: Verdict, reviewed: Boolean) {
         var updated = r.copy(platform = v.platform, kind = v.kind, evidence = v.evidence, reviewed = reviewed)
-        if (r.path.isNotBlank()) {
+        if (storage.hasWorkingCopy(r)) {
             val old = storage.resolve(r.path)
             val destPath = storage.destination(updated)
             val dest = storage.resolve(destPath)
@@ -1290,7 +1295,7 @@ class MainActivity : Activity() {
     private fun folderDialog() {
         val current = SharedFolder.current(this)
         val message = (current?.description() ?: "Selecione GameArchive no armazenamento interno.") +
-            "\n\nEstrutura organizada automaticamente:\nGameArchive / <Tipo de recompilação> / <Rota (se houver)> / <Console> / projeto.zip\n\nOs clones de trabalho ficam protegidos no app."
+            "\n\nCompactação máxima ativada:\n• Formato: .tar.xz (LZMA2 nível 6, solid, sem .git)\n• Pasta: GameArchive / <Tipo> / <Rota> / <Console>\n• Após salvar o .tar.xz, a cópia interna é apagada para economizar espaço.\n• O Monitor continua detectando commits novos pelo hash HEAD salvo."
         val builder = AlertDialog.Builder(this).setTitle("Pasta compartilhada").setMessage(message)
             .setPositiveButton("Escolher pasta") { _, _ ->
                 startActivityForResult(
@@ -1303,7 +1308,7 @@ class MainActivity : Activity() {
                     23
                 )
             }.setNegativeButton("Fechar", null)
-        if (current != null) builder.setNeutralButton("Copiar locais") { _, _ -> copyLocal(current) }
+        if (current != null) builder.setNeutralButton("Compactar locais") { _, _ -> copyLocal(current) }
         builder.show()
     }
 
@@ -1329,20 +1334,28 @@ class MainActivity : Activity() {
 
     private fun copyLocal(target: ArchiveTarget) {
         if (!idle()) return
-        background("Copiando para a pasta compartilhada…", {
-            val ready = db.all().filter { it.path.isNotEmpty() && it.state == "ready" }
+        background("Compactando clones locais em .tar.xz (LZMA2)…", {
+            val ready = db.all().filter { storage.hasWorkingCopy(it) && it.state == "ready" }
             for (r in ready) {
                 db.recordCheck(r.id, storage.inspectClone(r))
-                storage.publish(r, target)
+                val (headSha, _) = storage.publishCompressed(r, target)
+                if (headSha.isNotBlank()) db.save(r.copy(head = headSha, error = ""))
+                storage.deleteWorkingCopy(r)
             }
             ready.size
-        }) { n -> alert("Pasta compartilhada", if (n == 1) "1 projeto local organizado em Tipo / Rota / Console." else "$n projetos locais organizados em Tipo / Rota / Console.") }
+        }) { n ->
+            alert(
+                "Pasta compartilhada",
+                if (n == 1) "1 projeto compactado em .tar.xz (cópia interna removida para liberar espaço)."
+                else "$n projetos compactados em .tar.xz (cópias internas removidas para liberar espaço)."
+            )
+        }
     }
 
     private fun inspect(r: Repo) {
         if (!idle()) return
         background("Verificando a estrutura…", {
-            val check = if (r.path.isNotBlank()) storage.inspectClone(r)
+            val check = if (storage.hasWorkingCopy(r)) storage.inspectClone(r)
             else Network.inspect(r, secrets.get("github"), r.kind == Kind.RECOMPILER)
             db.recordCheck(r.id, check)
             check

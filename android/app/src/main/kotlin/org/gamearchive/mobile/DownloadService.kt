@@ -306,14 +306,66 @@ class DownloadService : Service() {
 
         val target = SharedFolder.current(this)
         if (target != null) {
-            target.write(ready, "zip-$revision") { out ->
-                FileInputStream(tempZip).buffered().use { it.copyTo(out) }
+            progress = "${r.title} · Compactando .tar.xz (LZMA2)…"
+            currentPercent = -1
+            notifications.notify(NOTIFICATION, notification(progress))
+            notifyChanged()
+            val (headSha, _) = storage.publishCompressed(ready, target, knownHead = r.head) { done, total ->
+                val pct = if (total > 0) (done * 100L / total).coerceIn(0, 100).toInt() else -1
+                currentPercent = pct
+                progress = "${r.title} · Compactando .tar.xz $pct% ($done/$total)"
+                notifications.notify(NOTIFICATION, notification(progress))
+                notifyChanged()
             }
+            if (headSha.isNotBlank()) db.save(ready.copy(head = headSha, error = ""))
             tempZip.delete()
-            return "${r.title} → ${storage.destinationLabel(ready)}"
+            storage.deleteWorkingCopy(ready)
+            return "${r.title} (.tar.xz) → ${storage.destinationLabel(ready)}"
         }
         tempZip.delete()
         return "${r.title} (salvo no app · ${storage.destinationLabel(ready)})"
+    }
+
+    private fun finalizeAndCompress(r: Repo, storage: Storage, db: Catalog, rel: String, knownHead: String = ""): String {
+        val headSha = knownHead.ifBlank { storage.readHead(r.copy(path = rel)) }
+        db.save(r.copy(state = "ready", path = rel, error = "", head = headSha))
+        val ready = requireNotNull(db.get(r.id))
+        return try {
+            db.recordCheck(r.id, storage.inspectClone(ready))
+            val target = SharedFolder.current(this)
+            if (target != null) {
+                progress = "${r.title} · Compactando .tar.xz (LZMA2)…"
+                currentPercent = -1
+                notifications.notify(NOTIFICATION, notification(progress))
+                notifyChanged()
+                var lastPctTime = 0L
+                val (finalHead, _) = storage.publishCompressed(ready, target, knownHead = headSha) { done, total ->
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastPctTime > 700 || done == total) {
+                        lastPctTime = now
+                        val pct = if (total > 0) (done * 100L / total).coerceIn(0, 100).toInt() else -1
+                        currentPercent = pct
+                        progress = if (pausing) "Pausando ${r.title}…" else "${r.title} · Compactando .tar.xz $pct% ($done/$total)"
+                        notifications.notify(NOTIFICATION, notification(progress))
+                        notifyChanged()
+                    }
+                }
+                if (finalHead.isNotBlank() && finalHead != ready.head) {
+                    db.save(ready.copy(head = finalHead, error = ""))
+                }
+                // Free the internal uncompressed copy now that the .tar.xz archive is safely persisted.
+                storage.deleteWorkingCopy(ready)
+                "${r.title} (.tar.xz) → ${storage.destinationLabel(ready)}"
+            } else {
+                "${r.title} (salvo no app · ${storage.destinationLabel(ready)})"
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Post-clone compress failed for ${r.title}", e)
+            val msg = "Clone salvo no app, falha ao compactar .tar.xz: " + (e.message ?: e.javaClass.simpleName).take(120)
+            db.save(ready.copy(error = msg))
+            lastError = "${r.title}: $msg"
+            "${r.title} (salvo no app · sem .tar.xz)"
+        }
     }
 
     override fun onCreate() {
@@ -403,9 +455,10 @@ class DownloadService : Service() {
                     try {
                         check(storage.root.usableSpace >= RESERVE) { "Espaço livre abaixo da reserva de 512 MiB" }
                         if (fetch) {
-                            check(r.path.isNotBlank()) { "Clone local ausente" }
-                            val repoDir = storage.resolve(r.path)
-                            if (File(repoDir, ".git").exists()) {
+                            val hasLocalGit = r.path.isNotBlank() && runCatching { File(storage.resolve(r.path), ".git").exists() }.getOrDefault(false)
+                            if (hasLocalGit) {
+                                val repoDir = storage.resolve(r.path)
+                                var updatedHead = r.head
                                 Git.open(repoDir).use { git ->
                                     val repo = git.repository
                                     val oldHead = repo.resolve(Constants.HEAD)?.name
@@ -422,30 +475,35 @@ class DownloadService : Service() {
                                         refUpdate.setNewObjectId(fetchedId)
                                         refUpdate.setForceUpdate(true)
                                         refUpdate.update()
+                                        updatedHead = fetchedId.name
                                         progress = "${r.title} · Aplicando commits novos (${fetchedId.name.take(7)})…"
                                         currentPercent = -1
                                         notifications.notify(NOTIFICATION, notification(progress))
                                         notifyChanged()
                                         checkoutTreeSafely(git, repoDir, r.title)
+                                    } else if (!oldHead.isNullOrBlank()) {
+                                        updatedHead = oldHead
                                     }
                                 }
-                                check(!cancelled && !lowSpace) { "Atualização pausada" }
-                                db.save(r.copy(state = "ready", error = ""))
-                                sessionDone++
-                                val ready = requireNotNull(db.get(r.id))
-                                db.recordCheck(r.id, storage.inspectClone(ready))
-                                val target = SharedFolder.current(this)
-                                if (target != null) {
-                                    storage.publish(ready, target)
-                                    lastSaved = "${r.title} → ${storage.destinationLabel(ready)}"
-                                } else {
-                                    lastSaved = "${r.title} (salvo no app · ${storage.destinationLabel(ready)})"
-                                }
-                            } else if (supportsArchiveFallback(r.url)) {
-                                lastSaved = downloadArchiveFallback(r, storage, db)
+                                lastSaved = finalizeAndCompress(r, storage, db, r.path, updatedHead)
                                 sessionDone++
                             } else {
-                                error("Pasta sem .git; use clone completo")
+                                // Internal working copy was cleaned after .tar.xz compression: re-clone shallow to update the archive.
+                                storage.clearPartial(r.id)
+                                val partial = storage.partial(r.id)
+                                partial.parentFile?.mkdirs()
+                                progress = "${r.title} · Baixando nova revisão…"
+                                notifications.notify(NOTIFICATION, notification(progress))
+                                notifyChanged()
+                                cloneRepo(r.url, partial, monitor, shallow = true, title = r.title)
+                                check(!cancelled && !lowSpace) { "Atualização pausada" }
+                                val rel = storage.destination(r)
+                                val final = storage.resolve(rel)
+                                final.parentFile?.mkdirs()
+                                if (final.exists()) final.deleteRecursively()
+                                check(partial.renameTo(final)) { "Falha ao mover revisão atualizada" }
+                                lastSaved = finalizeAndCompress(r, storage, db, rel)
+                                sessionDone++
                             }
                         } else {
                             storage.clearPartial(r.id)
@@ -494,23 +552,7 @@ class DownloadService : Service() {
                                 } else {
                                     check(partial.renameTo(final)) { "Falha ao mover clone concluído" }
                                 }
-                                db.save(r.copy(state = "ready", path = rel, error = ""))
-                                val ready = requireNotNull(db.get(r.id))
-                                try {
-                                    db.recordCheck(r.id, storage.inspectClone(ready))
-                                    val target = SharedFolder.current(this)
-                                    if (target != null) {
-                                        storage.publish(ready, target)
-                                        lastSaved = "${r.title} → ${storage.destinationLabel(ready)}"
-                                    } else {
-                                        lastSaved = "${r.title} (salvo no app · ${storage.destinationLabel(ready)})"
-                                    }
-                                } catch (e: Exception) {
-                                    Log.e(TAG, "Post-clone publish failed for ${r.title}", e)
-                                    val msg = "Clone salvo no app, falha ao exportar ZIP: " + (e.message ?: e.javaClass.simpleName).take(120)
-                                    db.save(ready.copy(error = msg))
-                                    lastError = "${r.title}: $msg"
-                                }
+                                lastSaved = finalizeAndCompress(r, storage, db, rel)
                             }
                             sessionDone++
                         }
