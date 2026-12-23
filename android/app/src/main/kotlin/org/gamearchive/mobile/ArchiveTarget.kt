@@ -29,9 +29,35 @@ class SharedFolder(private val context: Context, private val tree: Uri) : Archiv
             require(dir != null && dir.isDirectory && dir.canWrite()) { "Pasta sem permissão de escrita" }
             c.getSharedPreferences("app", Context.MODE_PRIVATE).edit().putString("shared_tree", uri.toString()).apply()
         }
+        fun archivePrefix(repo: Repo): String =
+            RepoUrl.name(repo.url).take(60) + "-" + repo.id.take(8) + "-"
     }
 
     fun description() = DocumentsContract.getTreeDocumentId(tree)
+
+    /** Walk the shared folder once and return all finalized archive file names (.tar.xz / .zip). */
+    fun listArchiveNames(): Set<String> {
+        val root = DocumentFile.fromTreeUri(context, tree) ?: return emptySet()
+        if (!root.exists() || !root.isDirectory) return emptySet()
+        val found = HashSet<String>()
+        val stack = ArrayDeque<DocumentFile>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val dir = stack.removeLast()
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    stack.addLast(child)
+                } else {
+                    val name = child.name.orEmpty()
+                    if (!name.startsWith("partial-") && (name.endsWith(".tar.xz") || name.endsWith(".zip"))) {
+                        found.add(name)
+                    }
+                }
+            }
+        }
+        return found
+    }
 
     override fun write(
         repo: Repo,

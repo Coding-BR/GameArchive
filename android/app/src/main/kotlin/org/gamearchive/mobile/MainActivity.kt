@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private var all = emptyList<Repo>()
     private var visible = emptyList<Repo>()
     private var busy = false
+    @Volatile private var syncing = false
     private var exportId: String? = null
     private var lastQuery = ""
     private var nextPage = 1
@@ -1216,6 +1217,7 @@ class MainActivity : Activity() {
         item("Revisar até 12 com IA") { ai() }
         item("Configurar chaves e IA") { settings() }
         item("Pasta compartilhada") { folderDialog() }
+        item("🧹 Sincronizar / limpar ausentes") { reconcileLocalFiles(manual = true) }
         item("Enfileirar seleção atual") { queueFilter() }
         item("Limpar fila pendente") { clearQueue() }
         item("↻ Verificar commits novos nos salvos") { checkUpdatesNow() }
@@ -1321,9 +1323,77 @@ class MainActivity : Activity() {
                         ),
                     23
                 )
-            }.setNegativeButton("Fechar", null)
+            }.setNegativeButton("Sincronizar") { _, _ -> reconcileLocalFiles(manual = true) }
         if (current != null) builder.setNeutralButton("Compactar locais") { _, _ -> copyLocal(current) }
         builder.show()
+    }
+
+    private fun reconcileLocalFiles(manual: Boolean) {
+        if (DownloadService.running || busy || syncing) {
+            if (manual) toast("Pause a fila e aguarde a operação atual")
+            return
+        }
+        val candidates = db.all().filter { it.state == "ready" || (it.path.isNotBlank() && !it.state.startsWith("queued") && it.state != "cloning" && it.state != "fetching") }
+        if (candidates.isEmpty()) {
+            if (manual) alert("Pasta sincronizada", "Nenhum repositório marcado como baixado para verificar.")
+            return
+        }
+        val shared = SharedFolder.current(this)
+        if (manual) {
+            background("Verificando projetos na pasta…", {
+                syncMissingFromDisk(candidates, shared)
+            }) { (removed, checked) ->
+                alert(
+                    "Sincronização concluída",
+                    if (removed > 0) {
+                        "$removed de $checked projeto(s) não foram encontrados na pasta (apagados manualmente) e voltaram para \"Não baixados\"."
+                    } else {
+                        "Todos os $checked projeto(s) baixados continuam presentes na pasta."
+                    }
+                )
+            }
+        } else {
+            syncing = true
+            worker.execute {
+                try {
+                    val (removed, _) = syncMissingFromDisk(candidates, shared)
+                    if (removed > 0) {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                refresh()
+                                toast("$removed projeto(s) apagado(s) da pasta foram movidos para Não baixados")
+                            }
+                        }
+                    }
+                } finally {
+                    syncing = false
+                }
+            }
+        }
+    }
+
+    private fun syncMissingFromDisk(candidates: List<Repo>, shared: SharedFolder?): Pair<Int, Int> {
+        val archiveNames = shared?.listArchiveNames().orEmpty()
+        var removed = 0
+        for (r in candidates) {
+            val hasWork = storage.hasWorkingCopy(r)
+            val hasArchive = if (shared != null) {
+                val prefix = SharedFolder.archivePrefix(r)
+                archiveNames.any { it.startsWith(prefix) }
+            } else {
+                false
+            }
+            if (!hasWork && !hasArchive) {
+                db.save(r.copy(state = "catalog", path = "", head = "", error = ""))
+                removed++
+            }
+        }
+        return removed to candidates.size
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reconcileLocalFiles(manual = false)
     }
 
     private fun checkUpdatesNow() {
