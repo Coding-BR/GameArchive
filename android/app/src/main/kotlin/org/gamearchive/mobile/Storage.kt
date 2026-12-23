@@ -88,7 +88,7 @@ class Storage(context: Context) {
     }
 
     /**
-     * Solid maximum-ratio compression (.tar.xz with LZMA2 preset 6) without .git.
+     * Solid maximum-ratio compression (.tar.xz with LZMA2 preset 8, 32 MiB dict) without .git.
      * Files are sorted by extension and path so similar source files sit adjacent in the LZMA2 dictionary.
      */
     fun exportTarXz(r: Repo, output: OutputStream, skipGit: Boolean = true, onFileProgress: ((Int, Int) -> Unit)? = null) {
@@ -119,9 +119,14 @@ class Storage(context: Context) {
         // Solid grouping by extension maximizes LZMA2 dictionary hit rate for source trees.
         files.sortWith(compareBy({ it.first.substringAfterLast('.', "").lowercase() }, { it.first }))
 
-        val lzma = LZMA2Options(6)
-        XZOutputStream(output.buffered(64 * 1024), lzma).use { xzos ->
-            TarArchiveOutputStream(xzos).use { tar ->
+        val bufferedOut = output.buffered(64 * 1024)
+        val xzos = try {
+            XZOutputStream(bufferedOut, LZMA2Options(8))
+        } catch (_: OutOfMemoryError) {
+            XZOutputStream(bufferedOut, LZMA2Options(6))
+        }
+        xzos.use { xz ->
+            TarArchiveOutputStream(xz).use { tar ->
                 tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
                 tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
                 val total = files.size

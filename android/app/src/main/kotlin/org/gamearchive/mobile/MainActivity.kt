@@ -1033,6 +1033,20 @@ class MainActivity : Activity() {
             }
             return
         }
+        if (SharedFolder.current(this) == null) {
+            AlertDialog.Builder(this)
+                .setTitle("Pasta de destino não configurada")
+                .setMessage("Sem a pasta compartilhada selecionada, o app baixa os repositórios SEM compactar (.tar.xz) e mantém a cópia inteira na pasta interna.\n\nEscolha a pasta GameArchive para ativar a compressão máxima (LZMA2 nível 8) e liberar espaço automaticamente.")
+                .setPositiveButton("Escolher pasta") { _, _ -> folderDialog() }
+                .setNeutralButton("Baixar mesmo assim") { _, _ -> launchDownloadService() }
+                .setNegativeButton("Cancelar", null)
+                .show()
+            return
+        }
+        launchDownloadService()
+    }
+
+    private fun launchDownloadService() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
         }
@@ -1295,7 +1309,7 @@ class MainActivity : Activity() {
     private fun folderDialog() {
         val current = SharedFolder.current(this)
         val message = (current?.description() ?: "Selecione GameArchive no armazenamento interno.") +
-            "\n\nCompactação máxima ativada:\n• Formato: .tar.xz (LZMA2 nível 6, solid, sem .git)\n• Pasta: GameArchive / <Tipo> / <Rota> / <Console>\n• Após salvar o .tar.xz, a cópia interna é apagada para economizar espaço.\n• O Monitor continua detectando commits novos pelo hash HEAD salvo."
+            "\n\nCompactação máxima ativada:\n• Formato: .tar.xz (LZMA2 nível 8, dicionário 32 MiB, solid, sem .git)\n• Pasta: GameArchive / <Tipo> / <Rota> / <Console>\n• Após salvar o .tar.xz, a cópia interna é apagada para economizar espaço.\n• O Monitor continua detectando commits novos pelo hash HEAD salvo."
         val builder = AlertDialog.Builder(this).setTitle("Pasta compartilhada").setMessage(message)
             .setPositiveButton("Escolher pasta") { _, _ ->
                 startActivityForResult(

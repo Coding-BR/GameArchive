@@ -95,7 +95,7 @@ fun Storage.readHead(r: Repo): String {
     }.getOrDefault(r.head)
 }
 
-/** Compress clean repo (without .git) to solid .tar.xz (LZMA2 preset 6) and return (headSha, fileName). */
+/** Compress clean repo (without .git) to solid .tar.xz (LZMA2 preset 8) and return (headSha, fileName). */
 fun Storage.publishCompressed(
     r: Repo,
     target: ArchiveTarget,
