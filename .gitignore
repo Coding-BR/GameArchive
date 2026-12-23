@@ -1,5 +1,8 @@
 /target/
 /GameArchive/
+/dist/
+/desktop/bin/
+/desktop/obj/
 *.sqlite-wal
 *.sqlite-shm
 *.log

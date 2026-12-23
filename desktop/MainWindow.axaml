@@ -1,0 +1,84 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="GameArchive.Desktop.MainWindow"
+        Title="GameArchive"
+        Width="1120" Height="760"
+        MinWidth="860" MinHeight="600"
+        Background="#EEF2F9">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
+        <!-- Navy -> Indigo Gradient Header -->
+        <Border Grid.Row="0" Padding="18,14">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                    <GradientStop Color="#0F172A" Offset="0" />
+                    <GradientStop Color="#1E3A8A" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+            <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel>
+                        <TextBlock Text="GameArchive" FontSize="24" FontWeight="Bold" Foreground="White" />
+                        <TextBlock Text="Ports, emuladores e recompilações · Windows &amp; Linux Nativo" FontSize="12" Foreground="#BFDBFE" />
+                    </StackPanel>
+                    <Border Grid.Column="1" VerticalAlignment="Center" CornerRadius="14" Padding="12,6" Background="#3BFFFFFF" BorderBrush="#59FFFFFF" BorderThickness="1">
+                        <TextBlock x:Name="SummaryText" Text="Carregando…" FontSize="12" FontWeight="SemiBold" Foreground="White" />
+                    </Border>
+                </Grid>
+
+                <WrapPanel>
+                    <Button x:Name="FolderBtn" Content="📁 Escolher pasta" Margin="0,0,8,0" Padding="12,6" Background="#FFFBEB" Foreground="#92400E" BorderBrush="#FDE68A" FontWeight="SemiBold" CornerRadius="8" />
+                    <Button x:Name="QueueBtn" Content="➕ Enfileirar seleção" Margin="0,0,8,0" Padding="12,6" Background="#EEF2FF" Foreground="#3730A3" BorderBrush="#C7D2FE" FontWeight="SemiBold" CornerRadius="8" />
+                    <Button x:Name="ClearQueueBtn" Content="🧹 Limpar fila" Margin="0,0,8,0" Padding="12,6" Background="#F1F5F9" Foreground="#334155" BorderBrush="#CBD5E1" FontWeight="SemiBold" CornerRadius="8" />
+                    <Button x:Name="CheckUpdatesBtn" Content="↻ Verificar commits novos" Margin="0,0,8,0" Padding="12,6" Background="#F0FDFA" Foreground="#115E59" BorderBrush="#99F6E4" FontWeight="SemiBold" CornerRadius="8" />
+                    <CheckBox x:Name="AutoUpdateCheck" Content="Auto-verificar commits (1h)" Foreground="White" VerticalAlignment="Center" Margin="6,0,0,0" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Live Download Status Card -->
+        <Border x:Name="StatusCard" Grid.Row="1" Margin="16,12,16,0" Padding="14,12" CornerRadius="12" Background="White" BorderBrush="#CBD5E1" BorderThickness="1">
+            <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                    <Border x:Name="StatusDot" Width="11" Height="11" CornerRadius="6" Background="#64748B" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusTitle" Grid.Column="1" Text="PARADO · SEM DOWNLOADS ATIVOS" FontSize="14" FontWeight="Bold" Foreground="#334155" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusMeta" Grid.Column="2" Text="" FontSize="12" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center" />
+                </Grid>
+
+                <TextBlock x:Name="StatusDetail" Text="Os downloads são salvos separados em Tipo / Rota / Console." FontSize="12.5" Foreground="#334155" TextTrimming="CharacterEllipsis" />
+                <ProgressBar x:Name="StatusBar" Minimum="0" Maximum="100" Height="8" IsVisible="False" Foreground="#16A34A" />
+
+                <Grid ColumnDefinitions="*,10,*,10,Auto">
+                    <Button x:Name="StartBtn" Grid.Column="0" Content="▶ Iniciar download" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,9" FontWeight="Bold" FontSize="13" Foreground="White" Background="#16A34A" CornerRadius="9" />
+                    <Button x:Name="PauseBtn" Grid.Column="2" Content="⏸ Pausar" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="12,9" FontWeight="Bold" FontSize="13" Foreground="#64748B" Background="#E2E8F0" IsEnabled="False" CornerRadius="9" />
+                    <Button x:Name="RetryBtn" Grid.Column="4" Content="↻ Tentar erros" Padding="14,9" FontWeight="Bold" FontSize="12.5" Foreground="#991B1B" Background="#FEE2E2" BorderBrush="#FCA5A5" BorderThickness="1" CornerRadius="9" IsVisible="False" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Status Tabs -->
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="16,10,16,0">
+            <StackPanel x:Name="StatusTabsPanel" Orientation="Horizontal" Spacing="6" />
+        </ScrollViewer>
+
+        <!-- Colorful Type / Route Chips -->
+        <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="16,6,16,0">
+            <StackPanel x:Name="TypeChipsPanel" Orientation="Horizontal" Spacing="6" />
+        </ScrollViewer>
+
+        <!-- Search & Console Filter -->
+        <Grid Grid.Row="4" ColumnDefinitions="*,10,220,10,Auto" Margin="16,8,16,6">
+            <TextBox x:Name="SearchBox" Grid.Column="0" Watermark="Pesquisar nome, descrição, console ou URL…" Padding="10,7" CornerRadius="8" />
+            <ComboBox x:Name="ConsoleCombo" Grid.Column="2" HorizontalAlignment="Stretch" CornerRadius="8" />
+            <TextBlock x:Name="ResultCountText" Grid.Column="4" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="#475569" />
+        </Grid>
+
+        <!-- Virtualized Repository Cards List -->
+        <ListBox x:Name="RepoList" Grid.Row="5" Margin="16,0,16,14" Background="Transparent" BorderThickness="0">
+            <ListBox.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+        </ListBox>
+    </Grid>
+</Window>
